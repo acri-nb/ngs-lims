@@ -26,7 +26,7 @@ admin.site.index_title = 'Admin'
 
 urlpatterns = [
     path('',smart_redirect,name='smart-redirect'),
-    path('favicon.ico', RedirectView.as_view(url='/static/favicon.ico', permanent=True)),
+    path('favicon.ico', RedirectView.as_view(url='/static/favicon.ico', permanent=not settings.DEBUG)),
     
     path('dashboard/', home,                     name='home'),
     path('portal/',    researcher_portal,         name='researcher-portal'),
