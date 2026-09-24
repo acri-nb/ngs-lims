@@ -5,6 +5,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from .models import (
+    QCMethod,
     QCStatus,
     WorkflowType,
     StepRow,
@@ -248,15 +249,26 @@ class LibraryQCCalculationTests(TestCase):
         )
         self.prep_batch = LibraryPrepBatch.objects.create(workflowType=self.wf, datePrepped="2026-01-01")
         self.prep_sample = LibraryPrepSample.objects.create(libPrepBatch=self.prep_batch)
-        self.qc_batch = LibraryQCBatch.objects.create(libPrepBatch=self.prep_batch)
+        self.qc_batch = LibraryQCBatch.objects.create(libPrepBatch=self.prep_batch, gate_frag_min_bp= 200, gate_frag_max_bp = 400, gate_dimer_max_pct = 5.0)
 
     def test_calculate_nm_formula(self):
         qc = LibraryQC(
             libQCBatch=self.qc_batch, libPrepSample=self.prep_sample,
             qubit_ng_ul=10.0, fragmentSizesAvgBP=300.0,
         )
-        expected = round((10.0 * 1_000_000) / (300.0 * 650), 4)
+        expected = round((10.0 * 1_000_000) / (300.0 * 660), 2)
         self.assertEqual(qc.calculate_nm(), expected)
+
+    def test_calculate_nm_qubit_only_uses_fixed_multiplier(self):
+        self.wf.qc_method = QCMethod.QUBIT_ONLY
+        self.wf.save()
+
+        qc = LibraryQC(
+            libQCBatch=self.qc_batch, libPrepSample=self.prep_sample,
+            qubit_ng_ul=10.0, fragmentSizesAvgBP=None,
+        )
+        expected = round(10.0 * 3.36, 2)
+        self.assertEqual(qc.calculate_nm(self.wf), expected)
 
     def test_calculate_nm_returns_none_without_inputs(self):
         qc = LibraryQC(libQCBatch=self.qc_batch, libPrepSample=self.prep_sample)
@@ -308,7 +320,7 @@ class LibraryQCCalculationTests(TestCase):
             libQCBatch=self.qc_batch, libPrepSample=self.prep_sample,
             qubit_ng_ul=10.0, fragmentSizesAvgBP=300.0,
         )
-        expected = round((10.0 * 1_000_000) / (300.0 * 650), 4)
+        expected = round((10.0 * 1_000_000) / (300.0 * 660), 2)
         self.assertEqual(qc.nmCalculated, expected)
 
     def test_save_does_not_overwrite_explicit_nm(self):
