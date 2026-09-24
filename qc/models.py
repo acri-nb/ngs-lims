@@ -334,8 +334,8 @@ class SampleQC(models.Model):
             # Need qubit at minimum
             if self.qubit_nm is None:
                 return self.PENDING
-            if self.rin is None and self.dv200 is None:
-                return self.PENDING
+            if self.qubit_nm is not None and (self.rin is None and self.dv200 is None):
+                return self.FAIL
 
             qubit_total = self.qubit_nm * gates.gate_rna_elution_ul
 

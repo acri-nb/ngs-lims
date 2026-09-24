@@ -219,9 +219,9 @@ class SampleQCStatusCalculationTests(QCTestBase):
         qc = SampleQC(sample=self.rna_sample, batch=self.batch, edited_by=self.user, qubit_nm=None)
         self.assertEqual(qc.calculate_qc_status(), SampleQC.PENDING)
 
-    def test_rna_pending_when_rin_and_dv200_missing(self):
+    def test_rna_fail_when_rin_and_dv200_missing(self):
         qc = SampleQC(sample=self.rna_sample, batch=self.batch, edited_by=self.user, qubit_nm=5.0)
-        self.assertEqual(qc.calculate_qc_status(), SampleQC.PENDING)
+        self.assertEqual(qc.calculate_qc_status(), SampleQC.FAIL)
 
     def test_rna_pass_via_rin(self):
         # qubit_total = qubit_nm * 40 must exceed 100 -> qubit_nm > 2.5
