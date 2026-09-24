@@ -1014,7 +1014,7 @@ def libprep_new_batch(request, project_id):
             qc_pending.append(q)
 
     qc_already_used.sort(
-        key=lambda q: (STATUS_ORDER.get(q.qc_status, 99), q.sample.sample_name.lower())
+        key=lambda q: (STATUS_ORDER.get(q.qc_status, 99), q.sample.sample_id)
     )
     for q in qc_already_used:
         q.status_label = STATUS_LABELS.get(q.qc_status, q.qc_status)
