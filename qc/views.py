@@ -1,4 +1,5 @@
 import json
+from django.db.models import Prefetch
 from django.shortcuts import render, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -7,6 +8,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.db import transaction
 from datetime import date
+from locations.models import PlateWell
 
 from samples.models import Project, Sample
 from .models import SampleQCBatch, BatchSample, BatchAuditLog, SampleQC, QCGatePreset
@@ -59,10 +61,34 @@ def qc_batch_detail(request, batch_id):
         SampleQCBatch.objects.select_related('project__client', 'created_by'),
         pk=batch_id
     )
+    wells_qs = (
+        PlateWell.objects
+        .select_related("plate", "plate__rack", "plate__location")
+        .order_by("-updated_at", "-pk")
+    )
     qc_results = (
         batch.qc_results
-        .select_related('sample__specimen__case', 'sample__specimen__specimen_type', 'edited_by')
-        .order_by('-sample__sample_id')
+        .select_related(
+            "sample__specimen__case",
+            "sample__specimen__specimen_type",
+            "edited_by",
+        )
+        .prefetch_related(
+            Prefetch(
+                "sample__plate_wells",
+                queryset=wells_qs,
+                to_attr="_prefetched_current_wells",
+            )
+        )
+        .order_by("sample__sample_id")
+    )
+    qc_results = list(qc_results)  # Evaluate queryset and run the prefetch.
+    qc_results.sort( # Sort by well position, to match Library Prep board list view.
+        key=lambda qc: (
+            qc.sample.current_well is None,  # Samples without a well go last.
+            qc.sample.current_well.well_position if qc.sample.current_well else "",
+            qc.sample_id,
+        )
     )
 
     presets = (

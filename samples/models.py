@@ -230,12 +230,16 @@ class Sample(models.Model):
         sample physically lives right now, so its location should always
         mirror the plate's — see PlateWell/Plate location cascading in
         locations.views.move_plate.
+        Uses prefetched wells when available.
         """
+        prefetched_wells = getattr(self, "_prefetched_current_wells", None)
+        if prefetched_wells is not None:
+            return prefetched_wells[0] if prefetched_wells else None
+
         return (
             self.plate_wells
-            .exclude(well_type='empty')
-            .select_related('plate', 'plate__rack', 'plate__location')
-            .order_by('-updated_at')
+            .select_related("plate", "plate__rack", "plate__location")
+            .order_by("-updated_at", "-pk")
             .first()
         )
 
