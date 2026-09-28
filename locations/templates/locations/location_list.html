@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% load lims_extras %}
 {% load static %}
+{% load smart_decimal %}
 
 {% block title %}Locations | NGS-LIMS{% endblock %}
 
@@ -49,24 +50,28 @@
             <div class="loc-temps">
                 <div class="temp-reading">
                     <span class="temp-label">Current</span>
-                    <span class="temp-value current">{{ log.current_temp_c }}°C</span>
-                </div>
-                <div class="temp-divider"></div>
-                <div class="temp-reading">
-                    <span class="temp-label">Max</span>
-                    <span class="temp-value max">{{ log.max_temp_c }}°C</span>
+                    <span class="temp-value current">{{ log.current_temp_c | smart_temp }}°C</span>
                 </div>
                 <div class="temp-divider"></div>
                 <div class="temp-reading">
                     <span class="temp-label">Min</span>
-                    <span class="temp-value min">{{ log.min_temp_c }}°C</span>
+                    <span class="temp-value min">{{ log.min_temp_c | smart_temp }}°C</span>
                 </div>
+                <div class="temp-divider"></div>
+                <div class="temp-reading">
+                    <span class="temp-label">Max</span>
+                    <span class="temp-value max">{{ log.max_temp_c | smart_temp }}°C</span>
+                </div>
+
                 {% if log.max_humidity is not None %}
                 <div class="temp-divider"></div>
                 <div class="temp-reading">
                     <span class="temp-label">Humidity</span>
                     <span class="temp-value" style="color:var(--accent);">
-                        {{ log.min_humidity }}% {{ log.max_humidity }}%
+                        {{ log.min_humidity | smart_temp }}
+                    </span>
+                    <span class="temp-value" style="color:var(--accent);">
+                        {{ log.max_humidity | smart_temp }}%
                     </span>
                 </div>
                 {% endif %}
@@ -82,54 +87,54 @@
 
             {% else %}
             <!-- Not logged yet — show quick form pre-filled from yesterday -->
-            <form method="post" action="{% url 'location-add-log' loc.pk %}" class="quick-log-form">
+            <form method="post" action="{% url 'location-add-log' loc.pk %}">
                 {% csrf_token %}
+                <div class="quick-log-form-fields">
+                    <div class="form-row-temps">
+                        <div class="qf-field">
+                            <label>Current °C</label>
+                            <input type="number" name="current_temp_c" step="0.01"
+                                value="{% if yesterday %}{{ yesterday.current_temp_c | smart_temp }}{% endif %}"
+                                class="qf-input" required placeholder="—">
+                        </div>
+                        <div class="qf-field">
+                            <label>Min °C</label>
+                            <input type="number" name="min_temp_c" step="0.01"
+                                value="{% if yesterday %}{{ yesterday.min_temp_c | smart_temp }}{% endif %}"
+                                class="qf-input" required placeholder="—">
+                        </div>
+                        <div class="qf-field">
+                            <label>Max °C</label>
+                            <input type="number" name="max_temp_c" step="0.01"
+                                value="{% if yesterday %}{{ yesterday.max_temp_c | smart_temp }}{% endif %}"
+                                class="qf-input" required placeholder="—">
+                        </div>
+                    </div>
 
-                <div class="form-row-temps">
-                    <div class="qf-field">
-                        <label>Current °C</label>
-                        <input type="number" name="current_temp_c" step="0.1"
-                               value="{% if yesterday %}{{ yesterday.current_temp_c }}{% endif %}"
-                               class="qf-input" required placeholder="—">
+                    {% if loc.storageType == 'Room-Temperature' %}
+                    <div class="form-row-temps" style="margin-top:0.5rem;">
+                        <div class="qf-field">
+                            <label>Min Humidity %</label>
+                            <input type="number" name="min_humidity" step="0.01"
+                                value="{% if yesterday %}{{ yesterday.min_humidity | smart_temp }}{% endif %}"
+                                class="qf-input" placeholder="—">
+                        </div>
+                        <div class="qf-field">
+                            <label>Max Humidity %</label>
+                            <input type="number" name="max_humidity" step="0.01"
+                                value="{% if yesterday %}{{ yesterday.max_humidity | smart_temp }}{% endif %}"
+                                class="qf-input" placeholder="—">
+                        </div>
                     </div>
-                    <div class="qf-field">
-                        <label>Max °C</label>
-                        <input type="number" name="max_temp_c" step="0.1"
-                               value="{% if yesterday %}{{ yesterday.max_temp_c }}{% endif %}"
-                               class="qf-input" required placeholder="—">
+                    {% endif %}
+
+                    {% if yesterday %}
+                    <div class="yesterday-hint">
+                        <i class="fas fa-info-circle"></i>
+                        Pre-filled from {{ yesterday.date_logged|lab_date }}
                     </div>
-                    <div class="qf-field">
-                        <label>Min °C</label>
-                        <input type="number" name="min_temp_c" step="0.1"
-                               value="{% if yesterday %}{{ yesterday.min_temp_c }}{% endif %}"
-                               class="qf-input" required placeholder="—">
-                    </div>
+                    {% endif %}
                 </div>
-
-                {% if loc.storageType == 'Room-Temperature' %}
-                <div class="form-row-temps" style="margin-top:0.5rem;">
-                    <div class="qf-field">
-                        <label>Max Humidity %</label>
-                        <input type="number" name="max_humidity" step="0.1"
-                               value="{% if yesterday %}{{ yesterday.max_humidity }}{% endif %}"
-                               class="qf-input" placeholder="—">
-                    </div>
-                    <div class="qf-field">
-                        <label>Min Humidity %</label>
-                        <input type="number" name="min_humidity" step="0.1"
-                               value="{% if yesterday %}{{ yesterday.min_humidity }}{% endif %}"
-                               class="qf-input" placeholder="—">
-                    </div>
-                </div>
-                {% endif %}
-
-                {% if yesterday %}
-                <div class="yesterday-hint">
-                    <i class="fas fa-info-circle"></i>
-                    Pre-filled from {{ yesterday.date_logged|lab_date }}
-                </div>
-                {% endif %}
-
                 <div class="loc-card-footer">
                     <a href="{% url 'location-log-history' loc.pk %}" class="btn-card-link" style="color:var(--text-muted);">
                         History

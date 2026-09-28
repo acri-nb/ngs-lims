@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load lims_extras %}
 {% load static %}
-
+{% load smart_decimal %}
 {% block title %}{{ location.locationName }} | NGS-LIMS{% endblock %}
 
 {% block content %}
@@ -46,8 +46,8 @@
                         <tr>
                             <th>Date</th>
                             <th>Current</th>
-                            <th>Max</th>
                             <th>Min</th>
+                            <th>Max</th>
                             <th>Range</th>
                             {% if location.storageType == 'Room-Temperature' %}
                             <th>Humidity</th>
@@ -68,29 +68,34 @@
                                 {% endif %}
                             </td>
                             <td>
-                                <span class="temp-mono current">{{ log.current_temp_c }}°C</span>
+                                <span class="temp-mono current">{{ log.current_temp_c | smart_temp }}°C</span>
                             </td>
                             <td>
-                                <span class="temp-mono danger">{{ log.max_temp_c }}°C</span>
+                                <span class="temp-mono blue">{{ log.min_temp_c | smart_temp }}°C</span>
                             </td>
                             <td>
-                                <span class="temp-mono blue">{{ log.min_temp_c }}°C</span>
+                                <span class="temp-mono danger">{{ log.max_temp_c | smart_temp }}°C</span>
                             </td>
                             <td>
                                 {% with range=log.max_temp_c|add:"-"|add:log.min_temp_c %}
                                 <span style="font-size:0.8rem;color:var(--text-muted);font-family:'IBM Plex Mono',monospace;">
-                                    {{ log.min_temp_c }} → {{ log.max_temp_c }}
+                                    {{ log.min_temp_c | smart_temp }} → {{ log.max_temp_c | smart_temp }}
                                 </span>
                                 {% endwith %}
                             </td>
                             {% if location.storageType == 'Room-Temperature' %}
                             <td>
                                 {% if log.max_humidity %}
-                                <span style="font-size:0.82rem;font-family:'IBM Plex Mono',monospace;color:var(--accent);">
-                                    {{ log.min_humidity }}{{ log.max_humidity }}%
-                                </span>
-                                {% else %}
-                                <span class="text-muted">—</span>
+                                <div style="font-size:0.82rem;font-family:monospace;color:var(--accent);">
+                                    <span>
+                                        {{ log.min_humidity | smart_temp }}
+                                    </span>
+                                    <span>
+                                        {{ log.max_humidity | smart_temp }}%
+                                    </span>
+                                    {% else %}
+                                    <span class="text-muted">—</span>
+                                </div>
                                 {% endif %}
                             </td>
                             {% endif %}
@@ -158,21 +163,21 @@
 
                     <div class="mb-3">
                         <label class="form-label-sm">Current Temp (°C)</label>
-                        <input type="number" name="current_temp_c" step="0.1"
-                               value="{% if latest_log %}{{ latest_log.current_temp_c }}{% endif %}"
+                        <input type="number" name="current_temp_c" step="0.01"
+                               value="{% if latest_log %}{{ latest_log.current_temp_c | smart_temp }}{% endif %}"
                                class="form-control form-control-sm font-mono" required>
                     </div>
                     <div class="row g-2 mb-3">
                         <div class="col-6">
-                            <label class="form-label-sm">Max (°C)</label>
-                            <input type="number" name="max_temp_c" step="0.1"
-                                   value="{% if latest_log %}{{ latest_log.max_temp_c }}{% endif %}"
+                            <label class="form-label-sm">Min (°C)</label>
+                            <input type="number" name="min_temp_c" step="0.01"
+                                   value="{% if latest_log %}{{ latest_log.min_temp_c | smart_temp }}{% endif %}"
                                    class="form-control form-control-sm font-mono" required>
                         </div>
                         <div class="col-6">
-                            <label class="form-label-sm">Min (°C)</label>
-                            <input type="number" name="min_temp_c" step="0.1"
-                                   value="{% if latest_log %}{{ latest_log.min_temp_c }}{% endif %}"
+                            <label class="form-label-sm">Max (°C)</label>
+                            <input type="number" name="max_temp_c" step="0.01"
+                                   value="{% if latest_log %}{{ latest_log.max_temp_c | smart_temp }}{% endif %}"
                                    class="form-control form-control-sm font-mono" required>
                         </div>
                     </div>
@@ -182,13 +187,13 @@
                         <div class="col-6">
                             <label class="form-label-sm">Max Humidity %</label>
                             <input type="number" name="max_humidity" step="0.1"
-                                   value="{% if latest_log %}{{ latest_log.max_humidity }}{% endif %}"
+                                   value="{% if latest_log %}{{ latest_log.max_humidity | smart_temp }}{% endif %}"
                                    class="form-control form-control-sm font-mono">
                         </div>
                         <div class="col-6">
                             <label class="form-label-sm">Min Humidity %</label>
                             <input type="number" name="min_humidity" step="0.1"
-                                   value="{% if latest_log %}{{ latest_log.min_humidity }}{% endif %}"
+                                   value="{% if latest_log %}{{ latest_log.min_humidity | smart_temp }}{% endif %}"
                                    class="form-control form-control-sm font-mono">
                         </div>
                     </div>
@@ -218,21 +223,21 @@
                 <div class="today-logged-grid">
                     <div class="tlg-item">
                         <span class="tlg-label">Current</span>
-                        <span class="tlg-val current">{{ today_log.current_temp_c }}°C</span>
+                        <span class="tlg-val current">{{ today_log.current_temp_c | smart_temp }}°C</span>
                     </div>
                     <div class="tlg-item">
                         <span class="tlg-label">Max</span>
-                        <span class="tlg-val danger">{{ today_log.max_temp_c }}°C</span>
+                        <span class="tlg-val danger">{{ today_log.max_temp_c | smart_temp }}°C</span>
                     </div>
                     <div class="tlg-item">
                         <span class="tlg-label">Min</span>
-                        <span class="tlg-val blue">{{ today_log.min_temp_c }}°C</span>
+                        <span class="tlg-val blue">{{ today_log.min_temp_c | smart_temp }}°C</span>
                     </div>
                     {% if today_log.max_humidity %}
                     <div class="tlg-item">
                         <span class="tlg-label">Humidity</span>
                         <span class="tlg-val" style="color:var(--accent);">
-                            {{ today_log.min_humidity }}% {{ today_log.max_humidity }}%
+                            {{ today_log.min_humidity | smart_temp }}% {{ today_log.max_humidity | smart_temp }}%
                         </span>
                     </div>
                     {% endif %}
@@ -255,15 +260,15 @@
                 <div class="stat-mini-grid">
                     <div class="stat-mini">
                         <span class="sm-label">Avg Current</span>
-                        <span class="sm-val">{{ avg_temp|floatformat:1 }}°C</span>
+                        <span class="sm-val">{{ avg_temp|smart_temp }}°C</span>
                     </div>
                     <div class="stat-mini">
                         <span class="sm-label">Highest Max</span>
-                        <span class="sm-val danger">{{ highest_max|floatformat:1 }}°C</span>
+                        <span class="sm-val danger">{{ highest_max|smart_temp }}°C</span>
                     </div>
                     <div class="stat-mini">
                         <span class="sm-label">Lowest Min</span>
-                        <span class="sm-val blue">{{ lowest_min|floatformat:1 }}°C</span>
+                        <span class="sm-val blue">{{ lowest_min|smart_temp }}°C</span>
                     </div>
                     <div class="stat-mini">
                         <span class="sm-label">Days Logged</span>
