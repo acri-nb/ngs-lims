@@ -7,6 +7,26 @@ let dragMeta = null;
 let _rackId   = null;
 let _rackName = null;
 let _rackSlot = null;
+const validationModalElement = document.getElementById('batchValidationModal');
+function getValidationModal() {
+  return bootstrap.Modal.getOrCreateInstance(validationModalElement, {
+    backdrop: 'static',
+    keyboard: false,
+  });
+}
+let afterValidationModalHidden = null;
+
+validationModalElement.addEventListener('hidden.bs.modal', () => {
+  const callback = afterValidationModalHidden;
+  afterValidationModalHidden = null;
+  if (callback) callback();
+});
+
+document.getElementById('acknowledgeWarningsBtn').addEventListener('click', () => {
+  document.getElementById('fWarningsAcknowledged').value = 'true';
+  afterValidationModalHidden = showBatchConfirmation;
+  getValidationModal().hide();
+});
 
 // CHECK_URL is injected by the template in a <script> block
 // just before this file is loaded:
@@ -180,9 +200,20 @@ function updateStats() {
 // LOCATION MODAL
 function openLocationModal() {
   const workflow = document.getElementById('workflowSelect');
-  const dt       = document.getElementById('datePrepInput').value;
-  if (!workflow.value) { alert('Please select a Workflow Type first.'); workflow.focus(); return; }
-  if (!dt)             { alert('Please enter a Date Prepped first.'); return; }
+  const dt = document.getElementById('datePrepInput').value;
+
+  if (!workflow.value) {
+    showValidationModal('Workflow required', ['Please select a Workflow Type first.']);
+    workflow.focus();
+    return;
+  }
+
+  if (!dt) {
+    showValidationModal('Date required', ['Please enter a Date Prepped first.']);
+    document.getElementById('datePrepInput').focus();
+    return;
+  }
+
   document.getElementById('locationModal').style.display = 'flex';
 }
 
@@ -279,13 +310,14 @@ function selectSlot(rackPk, rackName, slot, btnEl) {
 }
 
 async function openConfirmModal() {
+  document.getElementById('fWarningsAcknowledged').value = 'false';
   if (!_rackId || !_rackSlot) {
-    alert('Please select a rack slot first.');
+    showValidationModal('Cannot continue', ['Please select a rack slot first.']);
     return;
   }
 
   if (typeof CHECK_URL === 'undefined') {
-    alert('Configuration error: CHECK_URL not defined. Make sure the template injects it.');
+    showValidationModal('Configuration error', ['Batch validation could not be started. Please reload the page and try again.']);
     return;
   }
 
@@ -306,15 +338,43 @@ async function openConfirmModal() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     data = await resp.json();
   } catch (err) {
-    alert(`Could not validate the batch (${err.message}). Please try again.`);
+    showValidationModal('Error', [`Could not validate the batch (${err.message}). Please try again.`]);
     return;
   }
 
-  if (!data.ok) {
-    alert('Issues with this batch:\n\n' + data.errors.join('\n'));
+  const errors = Array.isArray(data.errors) ? data.errors : [];
+  const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+  if (!data.ok && !errors.length) {
+    showValidationModal('Batch cannot proceed', ['Batch validation failed. Please review the plate and try again.']);
+    return;
+  }
+  if (errors.length) {
+    showValidationModal('Batch cannot proceed', errors);
     return;
   }
 
+  if (warnings.length) {
+    showValidationModal('Warnings', warnings, true);
+    return;
+  }
+
+  showBatchConfirmation();
+}
+
+function showValidationModal(title, messages, isWarning = false) {
+  document.getElementById('batchValidationTitle').textContent = title;
+  const messageList = document.getElementById('batchValidationMessages');
+  messageList.replaceChildren(...messages.map(message => {
+    const item = document.createElement('li');
+    item.textContent = message;
+    return item;
+  }));
+  document.getElementById('validationErrorActions').classList.toggle('d-none', isWarning);
+  document.getElementById('validationWarningActions').classList.toggle('d-none', !isWarning);
+  getValidationModal().show();
+}
+
+function showBatchConfirmation() {
   // Populate summary
   const workflow = document.getElementById('workflowSelect');
   const dt       = document.getElementById('datePrepInput').value;

@@ -46,6 +46,7 @@
   <input type="hidden" name="notes"            id="fNotes">
   <input type="hidden" name="rack_id"          id="fRackId">
   <input type="hidden" name="rack_slot"        id="fRackSlot">
+  <input type="hidden" name="warnings_acknowledged" id="fWarningsAcknowledged" value="false">
 </form>
 
 <!-- OPTIONS BAR -->
@@ -410,6 +411,27 @@
       <button class="nb-btn-save" onclick="confirmSave()">
         <i class="fas fa-check"></i> Create Batch
       </button>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="batchValidationModal" tabindex="-1" aria-labelledby="batchValidationTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="batchValidationTitle">Batch validation</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <ul id="batchValidationMessages" class="mb-0"></ul>
+      </div>
+      <div class="modal-footer" id="validationErrorActions">
+        <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Dismiss</button>
+      </div>
+      <div class="modal-footer d-none" id="validationWarningActions">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-warning" id="acknowledgeWarningsBtn">Acknowledge and proceed</button>
+      </div>
     </div>
   </div>
 </div>

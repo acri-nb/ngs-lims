@@ -1,5 +1,6 @@
 
 from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 from django.db import IntegrityError, transaction
 from django.test import TestCase
@@ -19,6 +20,7 @@ from .models import (
     LibraryQCBatch,
     LibraryQC,
 )
+from .views import _validate_batch_composition
 
 
 class WorkflowTypeModelTests(TestCase):
@@ -341,3 +343,37 @@ class LibraryQCCalculationTests(TestCase):
             libQCBatch=self.qc_batch, libPrepSample=self.prep_sample, QCstatus=QCStatus.PASS
         )
         self.assertEqual(str(qc), f"LibQC #{qc.pk} – pass")
+
+
+class BatchCompositionValidationTests(TestCase):
+    def setUp(self):
+        self.workflow = SimpleNamespace(
+            workflowType="RNA PolyA", sample_type="RNA", uses_controls=True
+        )
+        self.placement = {"A01": {"qcId": "1", "isControl": False}}
+        self.sample_qc = SimpleNamespace(
+            pk=1,
+            sample=SimpleNamespace(sample_name="Sample 1", sample_type="RNA"),
+        )
+
+    @patch("library.views.SampleQC.objects.filter")
+    def test_missing_controls_are_acknowledgable_warnings(self, mock_filter):
+        mock_filter.return_value.select_related.return_value = [self.sample_qc]
+
+        errors, warnings = _validate_batch_composition(self.placement, self.workflow)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("requires a positive control", warnings[0])
+        self.assertIn("requires a negative control", warnings[1])
+
+    @patch("library.views.SampleQC.objects.filter")
+    def test_sample_type_mismatch_remains_blocking_with_control_warnings(self, mock_filter):
+        self.sample_qc.sample.sample_type = "DNA"
+        mock_filter.return_value.select_related.return_value = [self.sample_qc]
+
+        errors, warnings = _validate_batch_composition(self.placement, self.workflow)
+
+        self.assertEqual(len(errors), 1)
+        self.assertIn("expects RNA samples", errors[0])
+        self.assertEqual(len(warnings), 2)

@@ -1053,15 +1053,17 @@ def libprep_new_batch(request, project_id):
 
 def _validate_batch_composition(placements, workflow):
     """
-    Returns a list of human-readable problems with this batch, or [] if it's fine.
+    Returns blocking errors and acknowledgable warnings for this batch.
 
     Checks:
       - not made up entirely of controls
       - every non-control sample's type matches workflow.sample_type
       - control usage matches workflow.uses_controls (both pos+neg required
-        if the workflow uses controls, none allowed if it doesn't)
+           if the workflow uses controls; missing required controls are warnings,
+           while controls on workflows that do not use them are blocking errors.)
     """
     errors = []
+    warnings = []
 
     non_control_ids = [
         v['qcId'] for v in placements.values() if not v.get('isControl', False)
@@ -1072,7 +1074,7 @@ def _validate_batch_composition(placements, workflow):
 
     if not non_control_ids:
         errors.append('Batch contains only controls add at least one real sample.')
-        return errors
+        return errors, warnings
 
     qcs = SampleQC.objects.filter(pk__in=non_control_ids).select_related('sample')
     qc_by_id = {str(q.pk): q for q in qcs}
@@ -1094,13 +1096,13 @@ def _validate_batch_composition(placements, workflow):
 
     if workflow.uses_controls:
         if 'pos' not in control_ids:
-            errors.append(f'Workflow "{workflow.workflowType}" requires a positive control, none placed.')
+            warnings.append(f'Workflow "{workflow.workflowType}" requires a positive control, none placed.')
         if 'neg' not in control_ids:
-            errors.append(f'Workflow "{workflow.workflowType}" requires a negative control, none placed.')
+            warnings.append(f'Workflow "{workflow.workflowType}" requires a negative control, none placed.')
     elif control_ids:
         errors.append(f'Workflow "{workflow.workflowType}" does not use controls, but one was placed.')
 
-    return errors
+    return errors, warnings
 
 
 def _save_new_batch(request, project):
@@ -1130,6 +1132,9 @@ def _save_new_batch(request, project):
     notes          = request.POST.get('notes', '').strip()
     rack_id        = request.POST.get('rack_id', '').strip()
     rack_slot      = request.POST.get('rack_slot', '').strip()
+    warnings_acknowledged = (
+        request.POST.get('warnings_acknowledged') == 'true'
+    )
 
     errors = []
 
@@ -1166,9 +1171,9 @@ def _save_new_batch(request, project):
     workflow = get_object_or_404(WorkflowType, pk=workflow_id)
     rack     = get_object_or_404(Rack.objects.select_related('location'), pk=rack_id)
 
-    composition_errors = _validate_batch_composition(placements, workflow)
-    if composition_errors:
-        for e in composition_errors:
+    composition_errors, composition_warnings = _validate_batch_composition(placements, workflow)
+    if composition_errors or (composition_warnings and not warnings_acknowledged):
+        for e in composition_errors + composition_warnings:
             messages.error(request, e)
         return redirect('libprep-new-batch', project_id=project.pk)
 
@@ -1208,7 +1213,7 @@ def _save_new_batch(request, project):
         plate = Plate.objects.create(
             location      = rack.location,
             rack          = rack,
-            rack_location = rack_slot,         
+            rack_location = rack_slot,
             plate_name    = batch_name,
             plate_format  = PlateFormat.F_96,   # physical plate is 96-well; batch uses 48
             notes         = f'Library prep plate: {workflow.workflowType}',
@@ -1389,5 +1394,5 @@ def libprep_check_batch(request, project_id):
         if isinstance(v, dict) and v.get('qcId')
     }
 
-    errors = _validate_batch_composition(placements, workflow)
-    return JsonResponse({'ok': not errors, 'errors': errors})
+    errors, warnings = _validate_batch_composition(placements, workflow)
+    return JsonResponse({'ok': not errors, 'errors': errors, 'warnings': warnings})

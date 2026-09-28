@@ -549,7 +549,6 @@ details[open] .nb-chevron { transform: rotate(180deg); }
 /* location picker layout */
 .nb-loc-grid {
   display: flex;
-  flex-direction: column;
   gap: 1rem;
 }
 
