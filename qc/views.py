@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.views.decorators.http import require_POST
 from django.http import JsonResponse
 from django.utils import timezone
-from django.db import transaction
+from django.db import transaction, IntegrityError
 from datetime import date
 from locations.models import PlateWell
 
@@ -654,36 +654,50 @@ def qc_import_results(request, batch_id):
     skipped  = []
     errors   = []
 
-    with transaction.atomic():
-        for line_num, row in enumerate(reader, start=2):  # start=2 because row 1 is header
-            sample_id_val = get_col(row, 'sample_id', 'sampleid', 'sample_name', 'sample')
-            if not sample_id_val:
-                errors.append(f'Row {line_num}: missing sample_id.')
-                continue
+    try:
+        with transaction.atomic():
+            for line_num, row in enumerate(reader, start=2):  # start=2 because row 1 is header
+                sample_id_val = get_col(row, 'sample_id', 'sampleid', 'sample_name', 'sample')
+                if not sample_id_val:
+                    errors.append(f'Row {line_num}: missing sample_id.')
+                    continue
 
-            if sample_id_val not in valid_names:
-                skipped.append(sample_id_val)
-                continue
+                if sample_id_val not in valid_names:
+                    skipped.append(sample_id_val)
+                    continue
 
-            qc = qc_map[sample_id_val]
-            raw_qubit = to_float(get_col(row, 'qubit_ng_ul', 'qubit(ng_ul)', 'qubit'))
+                qc = qc_map[sample_id_val]
+                raw_qubit = to_float(get_col(row, 'qubit_ng_ul', 'qubit(ng_ul)', 'qubit'))
 
-            if batch_type == 'DNA':
-                qc.qubit_nm         = raw_qubit if raw_qubit is not None else qc.qubit_nm
-                qc.nanodrop_260_280 = to_float(get_col(row, 'nanodrop_260_280', 'nanodrop(260_280)', '260_280')) or qc.nanodrop_260_280
-                qc.nanodrop_260_230 = to_float(get_col(row, 'nanodrop_260_230', 'nanodrop(260_230)', '260_230')) or qc.nanodrop_260_230
+                if batch_type == 'DNA':
+                    qc.qubit_nm         = raw_qubit if raw_qubit is not None else qc.qubit_nm
+                    qc.nanodrop_260_280 = to_float(get_col(row, 'nanodrop_260_280', 'nanodrop(260_280)', '260_280')) or qc.nanodrop_260_280
+                    qc.nanodrop_260_230 = to_float(get_col(row, 'nanodrop_260_230', 'nanodrop(260_230)', '260_230')) or qc.nanodrop_260_230
 
-            elif batch_type == 'RNA':
-                qc.qubit_nm = raw_qubit if raw_qubit is not None else qc.qubit_nm
-                qc.rin      = to_float(get_col(row, 'rin'))  or qc.rin
-                qc.dv200    = to_float(get_col(row, 'dv200')) or qc.dv200
+                elif batch_type == 'RNA':
+                    qc.qubit_nm = raw_qubit if raw_qubit is not None else qc.qubit_nm
+                    qc.rin      = to_float(get_col(row, 'rin'))  or qc.rin
+                    qc.dv200    = to_float(get_col(row, 'dv200')) or qc.dv200
 
-            qc.edited_by = request.user
-            qc.save(skip_validation=False)  # run full validation now real data
-            updated.append(sample_id_val)
+
+                qc.edited_by = request.user
+                try:
+                    with transaction.atomic():
+                        qc.save(skip_validation=False)  # run full validation now real data
+                        updated.append(sample_id_val)
+                except ValidationError as e:
+                    errors.append(f'Row {line_num} ({sample_id_val}): {e.messages}')
+                except (ValueError, IntegrityError) as e:
+                    errors.append(f'Row {line_num} ({sample_id_val}): error saving provided data')
+            if len(errors) > 0:
+                raise Exception('Validation errors occurred, rolling back transaction.')
+    except Exception as e:
+        # Outter transaction is rolled back, so nothing was saved. Return the errors to the user.
+        pass
+
 
     return JsonResponse({
-        'ok':      True,
+        'ok':      len(errors) == 0,
         'updated': updated,
         'skipped': skipped,
         'errors':  errors,
