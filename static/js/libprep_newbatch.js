@@ -39,7 +39,9 @@ const controlsBox = document.getElementById('controlsBox');
 workflowSel.addEventListener('change', () => {
   const opt  = workflowSel.options[workflowSel.selectedIndex];
   const type = opt ? opt.dataset.type : '';
-  controlsBox.style.display = type === 'DNA' ? 'none' : '';
+  const uses_controls = opt ? opt.dataset.uses_controls.trim().toLowerCase() === 'true' : '';
+  console.log('opt:', opt)
+  controlsBox.style.display = uses_controls ? '' : 'none';
 });
 
 // DRAG SIDEBAR CARD → WELL

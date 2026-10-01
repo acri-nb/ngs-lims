@@ -56,7 +56,7 @@
     <select class="nb-select" id="workflowSelect">
       <option value="">— Select —</option>
       {% for wf in workflow_types %}
-      <option value="{{ wf.pk }}" data-type="{{ wf.sample_type }}">{{ wf.workflowType }}</option>
+      <option value="{{ wf.pk }}" data-uses_controls="{{ wf.uses_controls }}" data-type="{{ wf.sample_type }}">{{ wf.workflowType }}</option>
       {% endfor %}
     </select>
   </div>
@@ -86,7 +86,6 @@
       <div class="nb-section-header" style="position:static;background:rgba(160,100,255,.07);border-color:rgba(160,100,255,.2);">
         <i class="fas fa-circle-dot" style="font-size:.7rem;color:#a064ff;"></i>
         Controls
-        <span style="font-size:.62rem;color:var(--text-muted);font-weight:400;margin-left:.3rem;">RNA only · reusable</span>
       </div>
       <div class="nb-controls-list">
         <div class="nb-sample-card nb-card-control"

@@ -271,7 +271,7 @@ details[open] .nb-chevron { transform: rotate(180deg); }
 }
 .nb-sc-badge {
   position: absolute;
-  top: .4rem;
+  bottom: .4rem;
   right: .5rem;
   font-size: .6rem;
   font-weight: 700;
