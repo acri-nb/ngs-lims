@@ -239,7 +239,7 @@
 
         /* ── TABLES ── */
         .table-lims {
-            font-size: 0.875rem;
+            font-size: 0.8rem;
             margin: 0;
         }
 
@@ -252,7 +252,7 @@
             color: var(--text-muted);
             background: var(--surface-alt);
             border-bottom: 1px solid var(--border);
-            padding: 0.65rem 1rem;
+            padding: 0.65rem 0.8rem;
         }
 
         .table-lims tbody tr {
@@ -264,7 +264,7 @@
         .table-lims tbody tr:hover { background: var(--surface-alt); }
 
         .table-lims td {
-            padding: 0.75rem 1rem;
+            padding: 0.55rem 0.8rem;
             vertical-align: middle;
         }
 
@@ -552,6 +552,8 @@ document.addEventListener('submit', function(e) {
     if (!btn) return;
     // Short delay so browser validation runs first
     setTimeout(() => {
+        if (e.defaultPrevented || !form.checkValidity()) return;
+
         btn.disabled = true;
         btn.dataset.original = btn.innerHTML;
         btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i> Saving…';

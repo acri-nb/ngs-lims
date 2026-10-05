@@ -64,7 +64,7 @@
                                     {{ log.date_logged|lab_date }}
                                 </span>
                                 {% if forloop.first %}
-                                <span class="lims-badge badge-pass ms-1" style="font-size:0.65rem;">latest</span>
+                                <span class="lims-badge badge-pass" style="font-size:0.65rem;">latest</span>
                                 {% endif %}
                             </td>
                             <td>
@@ -100,7 +100,19 @@
                             </td>
                             {% endif %}
 
-                            <td>{{ log.logged_by |default:"—" }}</td>
+                            <td>
+                                <span class="logged-by-with-notes">
+                                    <span class="logged-by-name">{{ log.logged_by|default:"—" }}</span>
+                                    {% if log.notes %}
+                                    <button type="button" class="notes-tooltip" data-bs-toggle="tooltip"
+                                            data-bs-placement="top" data-bs-html="true"
+                                            data-bs-title="{{ log.notes|linebreaksbr }}"
+                                            aria-label="View temperature log notes">
+                                        <i class="fas fa-sticky-note" aria-hidden="true"></i>
+                                    </button>
+                                    {% endif %}
+                                </span>
+                            </td>
 
                             {% if perms.locations.change_templog %}
                             <td class="text-end">
@@ -112,7 +124,7 @@
                         </tr>
                         {% empty %}
                         <tr>
-                            <td colspan="6" class="text-center py-5 text-muted">
+                            <td colspan="{% if location.storageType == 'Room-Temperature' and perms.locations.change_templog %}8{% elif location.storageType == 'Room-Temperature' or perms.locations.change_templog %}7{% else %}6{% endif %}" class="text-center py-5 text-muted">
                                 <i class="fas fa-thermometer-empty fa-2x mb-2 d-block" style="color:var(--border);"></i>
                                 No temperature logs yet.
                             </td>
@@ -157,7 +169,7 @@
                 Log Today — {{ today|date:"M j, Y" }}
             </div>
             <div class="card-body p-3">
-                <form method="post" action="{% url 'location-add-log' location.pk %}">
+                <form method="post" action="{% url 'location-add-log' location.pk %}" data-temp-log-form>
                     {% csrf_token %}
                     <input type="hidden" name="next" value="{% url 'location-log-history' location.pk %}">
 
@@ -199,12 +211,22 @@
                     </div>
                     {% endif %}
 
-                    {% if latest_log %}
-                    <div class="yesterday-hint mb-3">
-                        <i class="fas fa-info-circle" style="color:var(--accent);"></i>
-                        Pre-filled from {{ latest_log.date_logged|date:"M j" }} — adjust if needed
+                    <div class="qf-form-meta">
+                        {% if latest_log %}
+                        <div class="yesterday-hint">
+                            <i class="fas fa-info-circle" style="color:var(--accent);"></i>
+                            Pre-filled from {{ latest_log.date_logged|lab_date }}
+                        </div>
+                        {% endif %}
+                        <button type="button" class="add-notes-label" aria-expanded="false"
+                                aria-controls="history-notes-panel" data-notes-toggle>
+                            + Add Notes
+                        </button>
                     </div>
-                    {% endif %}
+                    <div id="history-notes-panel" class="history-notes-panel" hidden>
+                        <label class="form-label-sm" for="log-notes">Notes</label>
+                        <textarea id="log-notes" name="notes" rows="3" class="form-control form-control-sm" autocomplete="off"></textarea>
+                    </div>
 
                     <button type="submit" class="btn btn-accent w-100">
                         <i class="fas fa-check me-1"></i> Save Log
@@ -242,6 +264,12 @@
                     </div>
                     {% endif %}
                 </div>
+                {% if today_log.notes %}
+                <div class="saved-log-notes">
+                    <span class="tlg-label">Notes</span>
+                    <div class="saved-log-notes-content">{{ today_log.notes|linebreaksbr }}</div>
+                </div>
+                {% endif %}
                 <div class="mt-3 text-center" style="font-size:0.78rem;color:var(--text-muted);">
                     <i class="fas fa-check-circle me-1" style="color:var(--success);"></i>
                     Already logged today
@@ -286,4 +314,9 @@
 {% block extra_css %}
 <link rel="stylesheet"
       href="{% static 'css/location_history.css' %}">
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/location.js' %}"></script>
+<script src="{% static 'js/location_history.js' %}"></script>
 {% endblock %}

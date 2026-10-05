@@ -104,6 +104,7 @@ class TempLog(models.Model):
     current_temp_c = models.DecimalField(max_digits=5, decimal_places=2)
     max_temp_c = models.DecimalField(max_digits=5, decimal_places=2)
     min_temp_c = models.DecimalField(max_digits=5, decimal_places=2)
+    notes = models.TextField(blank=True, default='')
 
     # Humidity only applies to room-temperature locations
     max_humidity = models.DecimalField(

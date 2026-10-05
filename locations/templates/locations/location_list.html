@@ -76,6 +76,12 @@
                 </div>
                 {% endif %}
             </div>
+            {% if log.notes %}
+            <div class="saved-log-notes">
+                <span class="temp-label">Notes</span>
+                <div class="saved-log-notes-content">{{ log.notes|linebreaksbr }}</div>
+            </div>
+            {% endif %}
             <div class="loc-card-footer">
                 <span style="font-size:0.75rem;color:var(--text-muted);">
                     <i class="fas fa-check-circle me-1" style="color:var(--success);"></i>Logged today
@@ -87,7 +93,7 @@
 
             {% else %}
             <!-- Not logged yet — show quick form pre-filled from yesterday -->
-            <form method="post" action="{% url 'location-add-log' loc.pk %}">
+            <form method="post" action="{% url 'location-add-log' loc.pk %}" data-temp-log-form>
                 {% csrf_token %}
                 <div class="quick-log-form-fields">
                     <div class="form-row-temps">
@@ -95,19 +101,19 @@
                             <label>Current °C</label>
                             <input type="number" name="current_temp_c" step="0.01"
                                 value="{% if yesterday %}{{ yesterday.current_temp_c | smart_temp }}{% endif %}"
-                                class="qf-input" required placeholder="—">
+                                class="form-control form-control-sm font-mono" required placeholder="—">
                         </div>
                         <div class="qf-field">
                             <label>Min °C</label>
                             <input type="number" name="min_temp_c" step="0.01"
                                 value="{% if yesterday %}{{ yesterday.min_temp_c | smart_temp }}{% endif %}"
-                                class="qf-input" required placeholder="—">
+                                class="form-control form-control-sm font-mono" required placeholder="—">
                         </div>
                         <div class="qf-field">
                             <label>Max °C</label>
                             <input type="number" name="max_temp_c" step="0.01"
                                 value="{% if yesterday %}{{ yesterday.max_temp_c | smart_temp }}{% endif %}"
-                                class="qf-input" required placeholder="—">
+                                class="form-control form-control-sm font-mono" required placeholder="—">
                         </div>
                     </div>
 
@@ -115,25 +121,35 @@
                     <div class="form-row-temps" style="margin-top:0.5rem;">
                         <div class="qf-field">
                             <label>Min Humidity %</label>
-                            <input type="number" name="min_humidity" step="0.01"
+                            <input type="number" name="min_humidity" step="0.1"
                                 value="{% if yesterday %}{{ yesterday.min_humidity | smart_temp }}{% endif %}"
-                                class="qf-input" placeholder="—">
+                                class="form-control form-control-sm font-mono" placeholder="—">
                         </div>
                         <div class="qf-field">
                             <label>Max Humidity %</label>
-                            <input type="number" name="max_humidity" step="0.01"
+                            <input type="number" name="max_humidity" step="0.1"
                                 value="{% if yesterday %}{{ yesterday.max_humidity | smart_temp }}{% endif %}"
-                                class="qf-input" placeholder="—">
+                                class="form-control form-control-sm font-mono" placeholder="—">
                         </div>
                     </div>
                     {% endif %}
 
-                    {% if yesterday %}
-                    <div class="yesterday-hint">
-                        <i class="fas fa-info-circle"></i>
-                        Pre-filled from {{ yesterday.date_logged|lab_date }}
+                    <div class="qf-form-meta">
+                        {% if yesterday %}
+                            <div class="yesterday-hint">
+                                <i class="fas fa-info-circle"></i>
+                                Pre-filled from {{ yesterday.date_logged|lab_date }}
+                            </div>
+                        {% endif %}
+                        <button type="button" class="add-notes-label" aria-expanded="false"
+                                aria-controls="notes-panel-{{ loc.pk }}" data-notes-toggle>
+                            + Add Notes
+                        </button>
                     </div>
-                    {% endif %}
+                    <div id="notes-panel-{{ loc.pk }}" class="qf-field qf-notes-field" hidden>
+                        <label for="notes-{{ loc.pk }}">Notes</label>
+                        <textarea id="notes-{{ loc.pk }}" name="notes" class="form-control form-control-sm" rows="2" autocomplete="off"></textarea>
+                    </div>
                 </div>
                 <div class="loc-card-footer">
                     <a href="{% url 'location-log-history' loc.pk %}" class="btn-card-link" style="color:var(--text-muted);">
@@ -160,5 +176,6 @@
 
 
 {% block extra_js %}
+<script src="{% static 'js/location.js' %}"></script>
 <script src="{% static 'js/location_list.js' %}"></script>
 {% endblock %}

@@ -13,7 +13,8 @@ class TempLogInline(admin.TabularInline):
         'max_temp_c',
         'min_temp_c',
         'max_humidity',
-        'min_humidity'
+        'min_humidity',
+        'notes',
     ]
     readonly_fields = ['date_logged']
 
@@ -54,6 +55,9 @@ class TempLogAdmin(admin.ModelAdmin):
         ('Humidity (Rooms only)', {
             'fields': ('max_humidity', 'min_humidity'),
             'classes': ('collapse',),
+        }),
+        ('Notes', {
+            'fields': ('notes',),
         }),
     )
 

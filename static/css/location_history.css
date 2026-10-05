@@ -1,9 +1,29 @@
 
-.temp-mono          { font-family:'IBM Plex Mono',monospace; font-size:0.875rem; font-weight:600; }
+.temp-mono          { font-family:'IBM Plex Mono',monospace; font-weight:600; }
 .temp-mono.current  { color: var(--accent); }
 .temp-mono.danger   { color: var(--danger); }
 .temp-mono.blue     { color: #5b8dee; }
 
+.logged-by-with-notes {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: 100%;
+}
+.logged-by-name {
+    white-space: nowrap;
+}
+.notes-tooltip {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--accent);
+    cursor: pointer;
+    flex: 0 0 auto;
+    line-height: 1;
+}
+.notes-tooltip:hover,
+.notes-tooltip:focus-visible { color: var(--accent-dark); }
 .form-label-sm {
     display: block;
     font-size: 0.72rem;
@@ -22,6 +42,31 @@
     align-items: center;
     gap: 0.35rem;
 }
+.qf-form-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0.5rem 0 0.75rem;
+}
+.qf-form-meta .yesterday-hint {
+    flex: 1;
+    min-width: 0;
+}
+.add-notes-label {
+    border: 0;
+    padding: 0;
+    margin-left: auto;
+    background: transparent;
+    color: var(--accent);
+    font-size: 0.72rem;
+    cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.add-notes-label:hover { color: var(--accent-dark); }
+.history-notes-panel { margin-bottom: 1rem; }
+.history-notes-panel[hidden] { display: none; }
 
 /* Today logged grid */
 .today-logged-grid {
@@ -29,6 +74,13 @@
     grid-template-columns: 1fr 1fr;
     gap: 0.75rem;
 }
+.saved-log-notes {
+    margin-top: 0.75rem;
+    font-size: 0.8rem;
+    padding: 0.1rem 1rem;
+    border-left: 1px solid #cbcbcb;
+}
+.saved-log-notes-content { overflow-wrap: anywhere; }
 .tlg-item {
     display: flex;
     flex-direction: column;

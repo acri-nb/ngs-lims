@@ -76,6 +76,7 @@ def add_temp_log(request, location_pk):
                 current_temp_c=request.POST['current_temp_c'],
                 max_temp_c=request.POST['max_temp_c'],
                 min_temp_c=request.POST['min_temp_c'],
+                notes=request.POST.get('notes', '').strip(),
             )
 
             if location.storageType == Location.ROOMTEMPATURE:
@@ -167,6 +168,7 @@ def edit_temp_log(request, log_pk):
             log.current_temp_c = request.POST['current_temp_c']
             log.max_temp_c     = request.POST['max_temp_c']
             log.min_temp_c     = request.POST['min_temp_c']
+            log.notes          = request.POST.get('notes', '').strip()
             if log.location.storageType == Location.ROOMTEMPATURE:
                 log.max_humidity = request.POST.get('max_humidity') or None
                 log.min_humidity = request.POST.get('min_humidity') or None
