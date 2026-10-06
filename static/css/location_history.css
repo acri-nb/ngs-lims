@@ -35,6 +35,16 @@
 }
 .font-mono { font-family: 'IBM Plex Mono', monospace; }
 
+.temp-log-date-picker {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
 .yesterday-hint {
     font-size: 0.72rem;
     color: var(--text-muted);

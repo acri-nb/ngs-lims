@@ -121,16 +121,29 @@
                         <textarea id="log-notes" name="notes" rows="2" class="form-control form-control-sm" autocomplete="off">{{ log.notes }}</textarea>
                     </div>
 
-                    <div class="d-flex justify-content-end gap-2 mt-2">
-                        <a href="{% url 'location-log-history' log.location.pk %}"
-                           class="btn btn-outline-lims">
-                            Cancel
-                        </a>
+                    <div class="d-flex justify-content-between gap-2 mt-2">
+                        {% if perms.locations.delete_templog %}
+                        <div>
+                            <button
+                                type="button"
+                                class="btn btn-outline-danger btn-sm"
+                                data-bs-toggle="modal"
+                                data-bs-target="#confirmDeleteTempLogModal">
+                                Delete Log Entry
+                            </button>
+                        </div>
+                        {% endif %}
+                        <div class="ms-auto">
+                            <a href="{% url 'location-log-history' log.location.pk %}"
+                                class="btn btn-outline-lims btn-sm">
+                                Cancel
+                            </a>
 
-                        <button type="submit" class="btn btn-accent">
-                            <i class="fas fa-save me-1"></i>
-                            Save Changes
-                        </button>
+                            <button type="submit" class="btn btn-accent btn-sm">
+                                <i class="fas fa-save me-1"></i>
+                                Save Changes
+                            </button>
+                        </div>
                     </div>
 
                 </form>
@@ -211,6 +224,32 @@
     </div>
 
 </div>
+
+{% if perms.locations.delete_templog %}
+<div class="modal fade" id="confirmDeleteTempLogModal" tabindex="-1"
+     aria-labelledby="confirmDeleteTempLogModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="confirmDeleteTempLogModalTitle">Delete temperature log?</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                Are you sure you want to delete the temperature log for
+                <strong>{{ log.location.locationName }}</strong> recorded on
+                <strong>{{ log.date_logged|lab_date }}</strong>? This action cannot be undone.
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-lims" data-bs-dismiss="modal">Cancel</button>
+                <form method="post" action="{% url 'templog-delete' log.temp_log_id %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-danger">Delete log</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 
 <script src="{% static 'js/location.js' %}"></script>
 

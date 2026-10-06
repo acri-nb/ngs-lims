@@ -17,6 +17,10 @@
     background: var(--surface-alt);
     border-radius: 6px;
 }
+#receiptForm input[name="receipt_notes"]::placeholder {
+    color: var(--text-muted);
+    opacity: 0.6;
+}
 .form-control-lims:focus,
 .form-select-lims:focus {
     border-color: var(--accent);

@@ -11,6 +11,7 @@ from django.http import JsonResponse
 from django.core.paginator import Paginator
 from django.core.exceptions import ValidationError
 from django.contrib.auth.decorators import login_required, permission_required
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from .models import Location, Rack, Plate, PlateWell, TempLog
@@ -61,18 +62,24 @@ def add_temp_log(request, location_pk):
 
     try:
         today = timezone.localdate()
+        date_value = request.POST.get('date_logged')
+        date_logged = parse_date(date_value) if date_value else today
+        if date_logged is None:
+            raise ValidationError({'date_logged': 'Enter a valid date.'})
+        if date_logged > today:
+            raise ValidationError({'date_logged': 'A temperature log cannot be dated in the future.'})
 
-        existing = TempLog.objects.filter(location=location, date_logged=today).first()
+        existing = TempLog.objects.filter(location=location, date_logged=date_logged).first()
         if existing:
-            edit_url = f"/locations/log/{existing.temp_log_id}/edit/"
             messages.warning(
                 request,
-                f"{location.locationName} has already been logged today. "
-                f"<a href='{edit_url}'>Edit today's log</a> if you need to correct it."
+                f"{location.locationName} has already been logged on "
+                f"{date_logged:%b %-d, %Y}. Edit that log if you need to correct it.",
             )
         else:
             log = TempLog(
                 location=location,
+                date_logged=date_logged,
                 current_temp_c=request.POST['current_temp_c'],
                 max_temp_c=request.POST['max_temp_c'],
                 min_temp_c=request.POST['min_temp_c'],
@@ -94,7 +101,10 @@ def add_temp_log(request, location_pk):
             for error in errors:
                 messages.error(request, f"{field}: {error}")
     except IntegrityError:
-        messages.warning(request, f"{location.locationName} has already been logged today.")
+        messages.warning(
+            request,
+            f"{location.locationName} has already been logged on {date_logged:%b %-d, %Y}.",
+        )
     except Exception as e:
         messages.error(request, f"Could not save log: {e}")
 
@@ -179,6 +189,17 @@ def edit_temp_log(request, log_pk):
         return redirect('location-log-history', location_pk=log.location.pk)
 
     return render(request, 'locations/edit_log.html', {'log': log})
+
+
+@login_required
+@permission_required('locations.delete_templog', raise_exception=True)
+@require_POST
+def delete_temp_log(request, log_pk):
+    log = get_object_or_404(TempLog, pk=log_pk)
+    location_pk = log.location.pk
+    log.delete()
+    messages.success(request, "Log deleted.")
+    return redirect('location-log-history', location_pk=location_pk)
 
 
 PLATE_ROWS = list('ABCDEFGH')       # 8 rows

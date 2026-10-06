@@ -258,7 +258,7 @@ To record a daily temperature check, navigate to **Locations**, select the unit,
 
 - Temperature reading
 - Humidity reading (if applicable)
-- Date and time
+- Date (defaults to today; the history page date picker can select an earlier date)
 - Logged by (auto-set to the current user)
 
 The location history page shows a chart of temperature readings over time for a given storage unit.

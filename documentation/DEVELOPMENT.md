@@ -355,6 +355,9 @@ python manage.py test <app_name>
 python manage.py test          # run all tests
 ```
 
+The configured Django test runner disables manifest-based static-file hashing
+during Django tests, and the root pytest fixture does the same for pytest.
+
 ---
 
 ## Mock data

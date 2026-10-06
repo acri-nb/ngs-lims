@@ -73,7 +73,16 @@ MIDDLEWARE = [
     'whitenoise.middleware.WhiteNoiseMiddleware',
 ]
 
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+
+TEST_RUNNER = 'ngs_lims.test_runner.NoManifestStaticFilesRunner'
 
 # debug_toolbar is only ever added when DEBUG is on, so a production deploy
 # (DEBUG=False in .env) can never accidentally ship it — no manual removal

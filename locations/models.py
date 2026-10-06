@@ -2,6 +2,7 @@ from django.db import models
 from django.contrib.auth import get_user_model
 from django.core.validators import RegexValidator, MinValueValidator, MaxValueValidator
 from django.utils.translation import gettext_lazy as _
+from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
 
@@ -100,7 +101,7 @@ class TempLog(models.Model):
         related_name='templogs'
     )
 
-    date_logged = models.DateField(auto_now_add=True)
+    date_logged = models.DateField(default=timezone.localdate)
     current_temp_c = models.DecimalField(max_digits=5, decimal_places=2)
     max_temp_c = models.DecimalField(max_digits=5, decimal_places=2)
     min_temp_c = models.DecimalField(max_digits=5, decimal_places=2)

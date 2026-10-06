@@ -1,11 +1,12 @@
 from decimal import Decimal
+from datetime import timedelta
 
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 from django.urls import reverse
-from django.test import override_settings
+from django.utils import timezone
 
 from .models import Location, TempLog, Rack, Plate
 
@@ -139,7 +140,7 @@ class LocationModelTests(TestCase):
             logged_by=self.user
         )
 
-        with self.assertRaises(IntegrityError):
+        with self.assertRaises(ValidationError):
             TempLog.objects.create(
                 location=self.freezer_location,
                 current_temp_c=-81,
@@ -171,7 +172,6 @@ class TempLogNotesViewTests(TestCase):
         )
         self.client.force_login(self.user)
 
-    @override_settings(STATICFILES_STORAGE='django.contrib.staticfiles.storage.StaticFilesStorage')
     def test_notes_are_saved_on_create_and_edit_and_displayed(self):
         self.client.post(
             reverse('location-add-log', args=[self.location.pk]),
@@ -184,6 +184,7 @@ class TempLogNotesViewTests(TestCase):
         )
         log = TempLog.objects.get(location=self.location)
         self.assertEqual(log.notes, 'Compressor serviced')
+        self.assertEqual(log.date_logged, timezone.localdate())
 
         self.client.post(
             reverse('templog-edit', args=[log.temp_log_id]),
@@ -201,6 +202,92 @@ class TempLogNotesViewTests(TestCase):
             reverse('location-log-history', args=[self.location.pk])
         )
         self.assertContains(response, 'Service confirmed')
+
+    def test_history_defaults_to_today_and_renders_date_picker(self):
+        response = self.client.get(
+            reverse('location-log-history', args=[self.location.pk])
+        )
+
+        self.assertContains(response, f'value="{timezone.localdate():%Y-%m-%d}"')
+        self.assertContains(response, 'Log Today')
+        self.assertContains(response, 'type="date" form="history-log-form"')
+        self.assertContains(response, 'data-date-picker-trigger')
+        self.assertContains(response, 'required data-date-picker-input')
+
+    def test_history_form_saves_backdated_log(self):
+        backdated = timezone.localdate() - timedelta(days=2)
+        history_url = reverse('location-log-history', args=[self.location.pk])
+        response = self.client.get(history_url)
+        self.assertContains(response, f'value="{timezone.localdate():%Y-%m-%d}"')
+
+        response = self.client.post(
+            reverse('location-add-log', args=[self.location.pk]),
+            {
+                'date_logged': backdated.isoformat(),
+                'current_temp_c': '-80',
+                'min_temp_c': '-82',
+                'max_temp_c': '-78',
+                'next': history_url,
+            },
+        )
+
+        self.assertEqual(response.url, history_url)
+        log = TempLog.objects.get(location=self.location)
+        self.assertEqual(log.date_logged, backdated)
+
+
+class TempLogDeletionViewTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_superuser(
+            username="log-deleter",
+            email="log-deleter@example.com",
+            password="test-password",
+        )
+        self.location = Location.objects.create(
+            locationName=Location.YETI,
+            storageType=Location.FREEZER80C,
+        )
+        self.log = TempLog.objects.create(
+            location=self.location,
+            current_temp_c=-80,
+            min_temp_c=-82,
+            max_temp_c=-78,
+        )
+        self.client.force_login(self.user)
+
+    def test_delete_requires_post(self):
+        response = self.client.get(
+            reverse('templog-delete', args=[self.log.temp_log_id])
+        )
+
+        self.assertEqual(response.status_code, 405)
+        self.assertTrue(TempLog.objects.filter(pk=self.log.pk).exists())
+
+    def test_edit_page_renders_confirmation_modal(self):
+        response = self.client.get(
+            reverse('templog-edit', args=[self.log.temp_log_id])
+        )
+
+        self.assertContains(response, 'data-bs-target="#confirmDeleteTempLogModal"')
+        self.assertContains(response, 'id="confirmDeleteTempLogModal"')
+        self.assertContains(
+            response,
+            f'action="{reverse("templog-delete", args=[self.log.temp_log_id])}"',
+        )
+        self.assertContains(response, 'data-bs-dismiss="modal">Cancel</button>')
+
+    def test_post_deletes_log_and_redirects_to_location_history(self):
+        response = self.client.post(
+            reverse('templog-delete', args=[self.log.temp_log_id])
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            reverse('location-log-history', args=[self.location.pk]),
+        )
+        self.assertFalse(TempLog.objects.filter(pk=self.log.pk).exists())
 
 
 class RackTests(TestCase):

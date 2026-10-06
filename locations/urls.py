@@ -7,6 +7,7 @@ urlpatterns = [
     path('<int:location_pk>/log/',     views.add_temp_log,           name='location-add-log'),
     path('<int:location_pk>/history/', views.location_log_history,   name='location-log-history'),
     path('log/<int:log_pk>/edit/',     views.edit_temp_log,          name='templog-edit'),
+    path('log/<int:log_pk>/delete/',   views.delete_temp_log,        name='templog-delete'),
 
     path('rack/',                         views.inventory_home,   name='rack-home'),
     path('rack/search/',                  views.inventory_search, name='rack-search'),
