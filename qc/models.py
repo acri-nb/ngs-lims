@@ -377,20 +377,20 @@ class SampleQC(models.Model):
                 })
 
         #Positives validation
-        if self.qubit_nm is not None and self.qubit_nm <= 0:
-            raise ValidationError({'qubit_nm': 'Qubit nm must be a positive number.'})
+        if self.qubit_nm is not None and self.qubit_nm < 0:
+            raise ValidationError({'qubit_nm': 'Qubit nm cannot be a negative number.'})
 
-        if self.rin is not None and self.rin <= 0:
-            raise ValidationError({'rin': 'RIN must be a positive number.'})
+        if self.rin is not None and self.rin < 0:
+            raise ValidationError({'rin': 'RIN cannot be a negative number.'})
 
-        if self.dv200 is not None and self.dv200 <= 0:
-            raise ValidationError({'dv200': 'DV200 must be a positive number.'})
+        if self.dv200 is not None and self.dv200 < 0:
+            raise ValidationError({'dv200': 'DV200 cannot be a negative number.'})
 
-        if self.nanodrop_260_230 is not None and self.nanodrop_260_230 <= 0:
-            raise ValidationError({'nanodrop_260_230': 'Nanodrop 260/230 must be a positive number.'})
+        if self.nanodrop_260_230 is not None and self.nanodrop_260_230 < 0:
+            raise ValidationError({'nanodrop_260_230': 'Nanodrop 260/230 cannot be a negative number.'})
 
-        if self.nanodrop_260_280 is not None and self.nanodrop_260_280 <= 0:
-            raise ValidationError({'nanodrop_260_280': 'Nanodrop 260/280 must be a positive number.'})
+        if self.nanodrop_260_280 is not None and self.nanodrop_260_280 < 0:
+            raise ValidationError({'nanodrop_260_280': 'Nanodrop 260/280 cannot be a negative number.'})
 
 
         if sample_type == "RNA":
