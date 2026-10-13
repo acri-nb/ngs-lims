@@ -223,17 +223,6 @@ function renderImportResult(data) {
   el.innerHTML = html;
 }
 
-// TOAST 
-function showToast(msg, type='') {
-  const wrap = document.getElementById('toastWrap');
-  const el   = document.createElement('div');
-  el.className = `toast ${type} show`;
-  const icon = type==='success'?'fa-check-circle':type==='error'?'fa-times-circle':'fa-info-circle';
-  el.innerHTML = `<i class="fas ${icon}"></i> ${msg}`;
-  wrap.appendChild(el);
-  setTimeout(() => el.remove(), 5000);
-}
-
 function openGatesModal()  { document.getElementById('gatesModal').classList.add('open'); }
 function closeGatesModal() { document.getElementById('gatesModal').classList.remove('open'); }
 function openRulesModal()  { document.getElementById('rulesModal').classList.add('open'); }

@@ -186,11 +186,4 @@
 .audit-diff-body { display:none; background:var(--surface-alt); border-radius:6px; padding:.6rem .8rem; margin-top:.35rem; font-size:.78rem; }
 .audit-diff-body.open { display:block; }
 
-/* Toast */
-.toast-wrap { position:fixed; bottom:70px; right:2rem; z-index:3000; display:flex; flex-direction:column; gap:.5rem; }
-.toast { background:var(--primary); color:#fff; padding:.65rem 1.1rem; border-radius:8px; font-size:.83rem; box-shadow:0 4px 16px rgba(0,0,0,.2); display:flex; align-items:center; gap:.5rem; animation:slideIn .2s ease; }
-.toast.success { background:var(--success); }
-.toast.error   { background:var(--danger); }
-@keyframes slideIn { from{opacity:0;transform:translateX(24px)} to{opacity:1;transform:translateX(0)} }
-
 .board-content { padding-bottom:64px; }

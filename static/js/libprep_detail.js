@@ -408,18 +408,6 @@ function renderImportResult(data) {
   el.innerHTML = html;
 }
 
-/* TOAST */
-function showToast(msg, type = '') {
-  const wrap = document.getElementById('toastWrap');
-  if (!wrap) return;
-  const el   = document.createElement('div');
-  el.className = `toast ${type}`;
-  const icon = type === 'success' ? 'fa-check-circle' : type === 'error' ? 'fa-times-circle' : 'fa-info-circle';
-  el.innerHTML = `<i class="fas ${icon}"></i> ${msg}`;
-  wrap.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
-}
-
 let mmSavedReactionCount = null; // set on first paint / after a successful save
 let mmSaveInFlight = false;
 
@@ -619,5 +607,4 @@ async function saveQcGates() {
     btn.disabled = false;
   }
 }
-
 

@@ -1,3 +1,46 @@
+/* Project name inline editor */
+.project-name-editor {
+    height: 1.2em;
+    line-height: 1.2;
+}
+
+.project-name-display {
+    cursor: pointer;
+}
+
+.project-name-edit-icon {
+    font-size: 0.72rem;
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+
+.project-name-display:hover .project-name-edit-icon,
+.project-name-display:focus-visible .project-name-edit-icon {
+    opacity: 1;
+}
+
+.project-name-edit-controls {
+    height: 100%;
+}
+
+.project-name-input {
+    width: min(28rem, 55vw);
+    min-width: 10rem;
+    height: 1.2em;
+    min-height: 0;
+    box-sizing: border-box;
+    padding-block: 0;
+    font: inherit;
+    line-height: inherit;
+}
+
+.form-control-lims:focus,
+.form-select-lims:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(0,180,216,0.1);
+    background: var(--surface);
+}
+
 /*  PIPELINE STEPS */
 .pipeline-steps {
     display: flex;

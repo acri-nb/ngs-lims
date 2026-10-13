@@ -112,13 +112,6 @@ tbody tr:hover { background:var(--surface-alt); }
 .r-skip{ color:var(--warning); }
 .r-err { color:var(--danger); }
 
-/* Toast */
-.toast-wrap { position:fixed; bottom:1.5rem; right:2rem; z-index:3000; display:flex; flex-direction:column; gap:.5rem; }
-.toast { background:var(--primary); color:#fff; padding:.65rem 1.1rem; border-radius:8px; font-size:.83rem; box-shadow:0 4px 16px rgba(0,0,0,.2); display:flex; align-items:center; gap:.5rem; animation:slideIn .2s ease; }
-.toast.success { background:var(--success); }
-.toast.error   { background:var(--danger); }
-@keyframes slideIn { from{opacity:0;transform:translateX(24px)} to{opacity:1;transform:translateX(0)} }
-
 /* Schema hint box */
 .schema-box {
   background:var(--surface-alt); border:1px solid var(--border); border-radius:6px;

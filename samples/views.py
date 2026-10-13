@@ -10,6 +10,9 @@ import io
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.decorators import permission_required
+from django.views.decorators.http import require_POST
+from django.db import IntegrityError, transaction
 
 from .models import Client, Sample, Project, Specimen, Case, SpecimenType, Case
 from locations.models import Location
@@ -436,6 +439,43 @@ def project_detail(request, project_id):
         "samples/project_detail.html",
         context
     )
+
+
+@permission_required("samples.change_project", raise_exception=True)
+@require_POST
+def project_edit(request, project_id):
+    project = get_object_or_404(Project, pk=project_id)
+    project_name = request.POST.get("project_name", "").strip()
+
+    if not project_name:
+        return JsonResponse(
+            {"ok": False, "error": "Project name cannot be empty."},
+            status=400,
+        )
+
+    if len(project_name) > Project._meta.get_field("project_name").max_length:
+        return JsonResponse(
+            {"ok": False, "error": "Project name cannot exceed 255 characters."},
+            status=400,
+        )
+
+    if Project.objects.filter(project_name=project_name).exclude(pk=project.pk).exists():
+        return JsonResponse(
+            {"ok": False, "error": "A project with this name already exists."},
+            status=400,
+        )
+
+    try:
+        with transaction.atomic():
+            project.project_name = project_name
+            project.save(update_fields=["project_name"])
+    except IntegrityError:
+        return JsonResponse(
+            {"ok": False, "error": "A project with this name already exists."},
+            status=400,
+        )
+
+    return JsonResponse({"ok": True, "project_name": project.project_name})
 
 # SAMPLE DETAIL 
 

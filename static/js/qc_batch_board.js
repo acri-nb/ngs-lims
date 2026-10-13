@@ -381,17 +381,6 @@ function applyPoolFilter() {
   });
 }
 
-// TOAST 
-function showToast(msg, type = '') {
-  const wrap = document.getElementById('toastWrap');
-  const el   = document.createElement('div');
-  el.className = `toast ${type}`;
-  const icon   = type==='success'?'fa-check-circle':type==='error'?'fa-times-circle':'fa-info-circle';
-  el.innerHTML = `<i class="fas ${icon}"></i> ${msg}`;
-  wrap.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
-}
-
 function reloadPage() { location.reload(); }
 
 // Init

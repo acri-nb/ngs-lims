@@ -12,7 +12,7 @@
         <li class="breadcrumb-item">
             <a href="{% url 'client-detail' project.client.client_id %}">{{ project.client.client_name }}</a>
         </li>
-        <li class="breadcrumb-item active">{{ project.project_name }}</li>
+        <li class="breadcrumb-item active" id="projectNameBreadcrumb">{{ project.project_name }}</li>
     </ol>
 </nav>
 
@@ -20,7 +20,36 @@
 
     <div>
         <h1 class="page-title mb-0">
-            <i class="fas fa-project-diagram"></i> {{ project.project_name }}
+            <i class="fas fa-project-diagram"></i>
+            {% if perms.samples.change_project %}
+            <span class="project-name-editor d-inline-flex align-items-center"
+                  id="projectNameEditor"
+                  data-url="{% url 'project-edit' project.project_id %}">
+                {% csrf_token %}
+                <button type="button"
+                        class="project-name-display d-inline-flex align-items-center gap-2 border-0 bg-transparent p-0 text-reset"
+                        id="projectNameDisplay"
+                        aria-label="Edit project name" title="Edit project name">
+                    <span id="projectNameText">{{ project.project_name }}</span>
+                    <i class="fas fa-pen project-name-edit-icon text-muted" aria-hidden="true"></i>
+                </button>
+                <span class="project-name-edit-controls d-none align-items-center gap-2" id="projectNameControls">
+                    <input type="text" class="project-name-input form-control form-control-sm form-control-lims py-0"
+                           id="projectNameInput" maxlength="255"
+                           aria-label="Project name" autocomplete="off">
+                    <button type="button" class="btn btn-sm btn-link p-0 text-success text-decoration-none"
+                            id="saveProjectName" aria-label="Save project name" title="Save">
+                        <i class="fas fa-save" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-link p-0 text-danger text-decoration-none"
+                            id="cancelProjectName" aria-label="Cancel project name edit" title="Cancel">
+                        <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
+                </span>
+            </span>
+            {% else %}
+            {{ project.project_name }}
+            {% endif %}
         </h1>
 
         <div style="font-size:0.82rem;color:var(--text-muted);margin-top:4px;">
@@ -210,4 +239,9 @@
 {% block extra_css %}
 <link rel="stylesheet"
       href="{% static 'css/project_detail.css' %}">
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="{% static 'js/project_detail.js' %}" defer></script>
 {% endblock %}

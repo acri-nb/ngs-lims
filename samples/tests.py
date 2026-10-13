@@ -2,6 +2,8 @@
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.urls import reverse
 
 from .models import Client, UserProfile, Case, Project, SpecimenType, Specimen, Sample
 
@@ -162,3 +164,70 @@ class SampleModelTests(TestCase):
         self.assertIsNone(sample.volume_received)
         self.assertIsNone(sample.concentration)
         self.assertTrue(sample.compliance)  # defaults to True
+
+
+class ProjectEditViewTests(TestCase):
+    def setUp(self):
+        self.client_obj = Client.objects.create(
+            client_name="Acme Labs",
+            organisation_name="Acme Corp",
+        )
+        self.project = Project.objects.create(
+            client=self.client_obj,
+            project_name="ACME2024",
+            sequencing_type="WGS",
+        )
+        self.user = User.objects.create_user(
+            username="project-editor",
+            password="test-password",
+        )
+        self.user.user_permissions.add(
+            Permission.objects.get(
+                content_type__app_label="samples",
+                codename="change_project",
+            )
+        )
+        self.client.login(username="project-editor", password="test-password")
+        self.url = reverse("project-edit", kwargs={"project_id": self.project.pk})
+
+    def test_project_name_can_be_renamed(self):
+        response = self.client.post(self.url, {"project_name": "ACME2025"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"ok": True, "project_name": "ACME2025"})
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.project_name, "ACME2025")
+
+    def test_empty_project_name_is_rejected(self):
+        response = self.client.post(self.url, {"project_name": "  "})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "Project name cannot be empty.")
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.project_name, "ACME2024")
+
+    def test_duplicate_project_name_is_rejected(self):
+        Project.objects.create(
+            client=self.client_obj,
+            project_name="OTHER",
+            sequencing_type="WGS",
+        )
+
+        response = self.client.post(self.url, {"project_name": "OTHER"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["error"],
+            "A project with this name already exists.",
+        )
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.project_name, "ACME2024")
+
+    def test_project_edit_permission_is_required(self):
+        self.user.user_permissions.clear()
+
+        response = self.client.post(self.url, {"project_name": "ACME2025"})
+
+        self.assertEqual(response.status_code, 403)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.project_name, "ACME2024")

@@ -20,5 +20,6 @@ urlpatterns = [
     path('clients/<int:client_pk>/', views.client_detail, name='client-detail'),
     path( "projects/", views.project_list, name="projects-list"),
     path( "projects/<int:project_id>/", views.project_detail, name="projects-detail" ),
+    path("projects/<int:project_id>/edit/", views.project_edit, name="project-edit"),
     path( "projects/new/",views.project_create,name="projects-create"),
 ]
