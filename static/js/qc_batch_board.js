@@ -48,6 +48,8 @@ function onDrop(e, target) {
 function updateAllCounters() {
   const poolChips = document.querySelectorAll('#pool .sample-chip');
   document.getElementById('poolCount').textContent = poolChips.length;
+  document.getElementById('poolEmptyState').style.display =
+    poolChips.length === 0 ? 'block' : 'none';
 
   document.querySelectorAll('.batch-card').forEach(card => {
     const bid   = card.dataset.batchId;
