@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}New Batch | {{ project.project_name }} | Library Prep{% endblock %}
+{% block title %}New Batch | Library Prep{% endblock %}
 {% load static %}
 
 {% block extra_css %}
@@ -11,8 +11,7 @@
 <nav aria-label="breadcrumb">
   <ol class="breadcrumb">
     <li class="breadcrumb-item"><a href="{% url 'libprep-list' %}">Library Prep</a></li>
-    <li class="breadcrumb-item"><a href="{% url 'libprep-project-list' %}">New Batch</a></li>
-    <li class="breadcrumb-item active">{{ project.project_name }}</li>
+    <li class="breadcrumb-item active">New Batch</li>
   </ol>
 </nav>
 
@@ -20,11 +19,11 @@
   <div>
     <h1 class="nb-title">
       <i class="fas fa-flask" style="color:var(--accent);margin-right:.5rem;font-size:1rem;"></i>
-      New Prep Batch — {{ project.project_name }}
+      New Prep Batch —
+      <span id="selectedProjectNames">{% for project in projects %}{{ project.project_name }}{% if not forloop.last %}, {% endif %}{% empty %}Select projects{% endfor %}</span>
     </h1>
     <p class="nb-subtitle">
-      {{ project.client.client_name }}
-      {% if project.sequencing_type %} · {{ project.sequencing_type }}{% endif %}
+      <span id="selectedProjectSummary">{{ projects|length }} selected project{{ projects|length|pluralize }}</span>
     </p>
   </div>
   <div class="nb-header-actions">
@@ -38,11 +37,17 @@
 </div>
 
 <!-- HIDDEN FORM -->
-<form id="batchForm" method="post" action="{% url 'libprep-new-batch' project.pk %}">
+<form id="batchForm" method="post" action="{% url 'libprep-new-batch' %}">
   {% csrf_token %}
+  <div id="selectedProjectFields">
+    {% for project_id in project_ids %}
+    <input type="hidden" name="project_ids" value="{{ project_id }}">
+    {% endfor %}
+  </div>
   <input type="hidden" name="workflow_type_id" id="fWorkflow">
   <input type="hidden" name="date_prepped"     id="fDate">
   <input type="hidden" name="placements"       id="fPlacements">
+  <input type="hidden" name="batch_name_prefix" id="fBatchNamePrefix">
   <input type="hidden" name="notes"            id="fNotes">
   <input type="hidden" name="rack_id"          id="fRackId">
   <input type="hidden" name="rack_slot"        id="fRackSlot">
@@ -52,7 +57,7 @@
 <!-- OPTIONS BAR -->
 <div class="nb-options-bar">
   <div class="nb-option-group">
-    <label class="nb-option-label">Workflow Type</label>
+    <label class="nb-option-label" for="workflowSelect">Workflow Type</label>
     <select class="nb-select" id="workflowSelect">
       <option value="">— Select —</option>
       {% for wf in workflow_types %}
@@ -61,8 +66,41 @@
     </select>
   </div>
   <div class="nb-option-group">
-    <label class="nb-option-label">Date Prepped</label>
+    <label class="nb-option-label" for="datePrepInput">Date Prepped</label>
     <input type="date" class="nb-input-date" id="datePrepInput" value="{{ today }}">
+  </div>
+  <div class="nb-option-group nb-project-option-group">
+    <label class="nb-option-label" for="projectPickerToggle">Sample source projects</label>
+    <div class="nb-project-dropdown" id="projectDropdown">
+      <button class="nb-input-text nb-project-toggle" id="projectPickerToggle"
+              type="button" aria-expanded="false" aria-controls="projectPickerMenu">
+        <span id="projectSelectionLabel">
+          {% if project_ids %}{{ project_ids|length }} project{% if project_ids|length != 1 %}s{% endif %} selected{% else %}Choose projects{% endif %}
+        </span>
+        <i class="fas fa-chevron-down" aria-hidden="true"></i>
+      </button>
+      <div class="nb-project-menu" id="projectPickerMenu" hidden>
+        <input type="search" class="nb-input-text nb-project-search"
+               id="projectSearch" placeholder="Search projects…" aria-label="Search projects">
+        <div class="nb-project-options" id="projectOptions">
+          {% for project in project_options %}
+          <label class="nb-project-option">
+            <input class="form-check-input" type="checkbox" value="{{ project.pk }}"
+                   data-project-name="{{ project.project_name }}"
+                   {% if project.pk in project_ids %}checked{% endif %}>
+            <span>{{ project.project_name }}</span>
+          </label>
+          {% endfor %}
+          <div class="nb-project-no-results" id="projectNoResults" hidden>No matching projects</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="nb-option-group nb-batch-name-group" id="batchNameGroup">
+    <label class="nb-option-label" for="batchNameInput">
+      Batch Name <span class="required-asterisk" id="batchNameRequired" hidden>*</span>
+    </label>
+    <input type="text" class="nb-input-text" id="batchNameInput" maxlength="180">
   </div>
   <div class="nb-option-group nb-option-grow">
     <label class="nb-option-label">Notes (optional)</label>
@@ -115,138 +153,9 @@
       </div>
     </div>
 
-    <!-- PASS -->
-    <div class="nb-section-header">
-      <span class="nb-dot nb-dot-pass"></span>Pass
-      <span class="nb-section-count">{{ qc_pass|length }}</span>
+    <div id="projectSampleGroups">
+      {% include "library/_libprep_project_sample_groups.html" %}
     </div>
-    <div class="nb-sample-list nb-droppable-list" id="listPass"
-         ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
-      {% for qc in qc_pass %}
-      <div class="nb-sample-card"
-           draggable="true"
-           data-qc-id="{{ qc.pk }}"
-           data-sample-name="{{ qc.sample.sample_name }}"
-           data-conc="{{ qc.sample.concentration|default:'' }}"
-           data-status="pass"
-           data-is-control="false"
-           id="card-{{ qc.pk }}"
-           ondragstart="onDragStart(event)">
-        <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
-        <div class="nb-sc-meta">
-          {% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}{{ qc.sample.sample_type }}
-        </div>
-        <span class="nb-sc-badge nb-sc-pass">Pass</span>
-      </div>
-      {% empty %}<div class="nb-section-empty">No new passing samples</div>{% endfor %}
-    </div>
-
-    <!-- CAUTION -->
-    <div class="nb-section-header">
-      <span class="nb-dot nb-dot-caution"></span>Caution
-      <span class="nb-section-count">{{ qc_caution|length }}</span>
-    </div>
-    <div class="nb-sample-list nb-droppable-list" id="listCaution"
-         ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
-      {% for qc in qc_caution %}
-      <div class="nb-sample-card nb-card-caution"
-           draggable="true"
-           data-qc-id="{{ qc.pk }}"
-           data-sample-name="{{ qc.sample.sample_name }}"
-           data-conc="{{ qc.sample.concentration|default:'' }}"
-           data-status="caution"
-           data-is-control="false"
-           id="card-{{ qc.pk }}"
-           ondragstart="onDragStart(event)">
-        <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
-        <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}{{ qc.sample.sample_type }}</div>
-        <span class="nb-sc-badge nb-sc-caution">Caution</span>
-      </div>
-      {% empty %}<div class="nb-section-empty">No new caution samples</div>{% endfor %}
-    </div>
-
-    <!-- FAIL (collapsed) -->
-    <details class="nb-fail-details">
-      <summary class="nb-section-header nb-section-header-btn">
-        <span class="nb-dot nb-dot-fail"></span>Fail
-        <span class="nb-section-count">{{ qc_fail|length }}</span>
-        <i class="fas fa-chevron-down nb-chevron"></i>
-      </summary>
-      <div class="nb-sample-list nb-droppable-list" id="listFail"
-           ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
-        {% for qc in qc_fail %}
-        <div class="nb-sample-card nb-card-fail"
-             draggable="true"
-             data-qc-id="{{ qc.pk }}"
-             data-sample-name="{{ qc.sample.sample_name }}"
-             data-status="fail"
-             data-is-control="false"
-             id="card-{{ qc.pk }}"
-             ondragstart="onDragStart(event)">
-          <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
-          <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL{% endif %}</div>
-          <span class="nb-sc-badge nb-sc-fail">Fail</span>
-        </div>
-        {% empty %}<div class="nb-section-empty">No failed samples</div>{% endfor %}
-      </div>
-    </details>
-
-    <!-- ALREADY IN LIBRARY PREP (collapsed) -->
-    <details class="nb-fail-details">
-      <summary class="nb-section-header nb-section-header-btn">
-        <span class="nb-dot nb-dot-used"></span>Already Prepped
-        <span class="nb-section-count">{{ qc_already_used|length }}</span>
-        <i class="fas fa-chevron-down nb-chevron"></i>
-      </summary>
-      <div class="nb-sample-list nb-droppable-list" id="listUsed"
-           ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
-        {% for qc in qc_already_used %}
-        <div class="nb-sample-card nb-card-used"
-             draggable="true"
-             data-qc-id="{{ qc.pk }}"
-             data-sample-name="{{ qc.sample.sample_name }}"
-             data-conc="{{ qc.sample.concentration|default:'' }}"
-             data-status="{{ qc.qc_status|lower }}"
-             data-is-control="false"
-             id="card-{{ qc.pk }}"
-             ondragstart="onDragStart(event)">
-          <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
-          <div class="nb-sc-meta">
-            {% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}{{ qc.sample.sample_type }}
-          </div>
-          <span class="nb-sc-badge nb-sc-{{ qc.qc_status|lower }}">{{ qc.status_label }}</span>
-          
-        </div>
-        {% empty %}<div class="nb-section-empty">No samples already prepped</div>{% endfor %}
-      </div>
-    </details>
-
-    <!-- PENDING (collapsed) -->
-    <details class="nb-fail-details">
-      <summary class="nb-section-header nb-section-header-btn">
-        <span class="nb-dot nb-dot-pending"></span>Pending / No QC
-        <span class="nb-section-count">{{ qc_pending|length }}</span>
-        <i class="fas fa-chevron-down nb-chevron"></i>
-      </summary>
-      <div class="nb-sample-list nb-droppable-list" id="listPending"
-           ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
-        {% for qc in qc_pending %}
-        <div class="nb-sample-card nb-card-pending"
-             draggable="true"
-             data-qc-id="{{ qc.pk }}"
-             data-sample-name="{{ qc.sample.sample_name }}"
-             data-conc="{{ qc.sample.concentration|default:'' }}"
-             data-status="pending"
-             data-is-control="false"
-             id="card-{{ qc.pk }}"
-             ondragstart="onDragStart(event)">
-          <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
-          <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}Pending QC</div>
-          <span class="nb-sc-badge nb-sc-pending">Pending</span>
-        </div>
-        {% empty %}<div class="nb-section-empty">No pending samples</div>{% endfor %}
-      </div>
-    </details>
 
   </div>
 
@@ -438,7 +347,9 @@
 {% block extra_js %}
 <script>
   // Inject Django URL into JS scope
-  const CHECK_URL = "{% url 'libprep-check-batch' project.pk %}";
+  const CHECK_URL = "{% url 'libprep-check-batch' %}";
+  const PROJECT_SAMPLES_URL = "{% url 'libprep-project-samples' %}";
+  let PROJECT_IDS = {{ project_ids_json|safe }};
 </script>
 
 <script src="{% static 'js/libprep_newbatch.js' %}"></script>

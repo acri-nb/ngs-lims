@@ -208,24 +208,24 @@ class LibraryPrepBatchAuditLogInline(admin.TabularInline):
 class LibraryPrepBatchAdmin(admin.ModelAdmin):
     list_display = (
         "batch_name",
-        "project",
+        "project_names",
         "workflowType",
-        "datePrepped",
         "control_count",
+        "datePrepped",
         "createdBy",
     )
-    list_filter = ("workflowType", "datePrepped", "project")
+    list_filter = ("workflowType", "datePrepped", "projects")
     search_fields = ("batch_name", "notes")
     date_hierarchy = "datePrepped"
     ordering = ("-datePrepped",)
-    raw_id_fields = ["project", "plate"]  # cross-app FKs (samples.Project, locations.Plate)
+    raw_id_fields = ["plate"]  # cross-app relation (locations.Plate)
     autocomplete_fields = ["workflowType"]
-    readonly_fields = ("batch_name", "created_at", "updated_at")
+    readonly_fields = ("projects", "created_at", "updated_at")
     inlines = [LibraryPrepSampleInline, LibraryPrepBatchAuditLogInline]
 
     fieldsets = (
         (None, {
-            "fields": ("batch_name", "project", "plate", "workflowType", "datePrepped"),
+            "fields": ("batch_name", "projects", "plate", "workflowType", "datePrepped"),
         }),
         ("Details", {
             "fields": ("max_samples", "notes", "createdBy", "created_at", "updated_at"),
@@ -235,6 +235,13 @@ class LibraryPrepBatchAdmin(admin.ModelAdmin):
     @admin.display(description="Samples")
     def sample_count(self, obj):
         return obj.sample_count
+
+    @admin.display(description="Projects")
+    def project_names(self, obj):
+        return ", ".join(sorted(project.project_name for project in obj.projects.all()))
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related("projects")
 
     @admin.display(description="Controls")
     def control_count(self, obj):

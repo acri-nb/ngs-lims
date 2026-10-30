@@ -1,5 +1,5 @@
 import json
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.shortcuts import render, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -25,7 +25,8 @@ def qc_batch_list(request):
     """
     batches = (
         SampleQCBatch.objects
-        .select_related('project__client', 'created_by')
+        .select_related('created_by')
+        .prefetch_related('projects__client')
         .prefetch_related('batch_samples__sample')
         .order_by('-date_batched')
     )
@@ -39,6 +40,7 @@ def qc_batch_list(request):
         caution = batch.qc_results.filter(qc_status=SampleQC.CAUTION).count()
         batch_data.append({
             'batch':   batch,
+            'projects': list(batch.projects.all()),
             'total':   total,
             'pending': pending,
             'passed':  passed,
@@ -58,7 +60,7 @@ def qc_batch_detail(request, batch_id):
     Shows a type-specific QC results table (DNA or RNA columns).
     """
     batch = get_object_or_404(
-        SampleQCBatch.objects.select_related('project__client', 'created_by'),
+        SampleQCBatch.objects.select_related('created_by').prefetch_related('projects__client'),
         pk=batch_id
     )
     wells_qs = (
@@ -105,8 +107,10 @@ def qc_batch_detail(request, batch_id):
         for p in presets
     ]
 
+    batch_projects = list(batch.projects.all())
     return render(request, 'qc/qc_batch_detail.html', {
-        'batch':        batch,
+        'batch': batch,
+        'batch_projects': batch_projects,
         'qc_results':   qc_results,
         'presets':      presets,
         'presets_data': presets_data,
@@ -127,7 +131,6 @@ def sample_qc_detail(request, qc_id):
         SampleQC.objects.select_related(
             'sample__specimen__case',
             'sample__specimen__specimen_type',
-            'batch__project',
             'edited_by',
         ),
         pk=qc_id,
@@ -177,84 +180,349 @@ def _parse_float(val):
 
 # PROJECT PICKER (assign flow entry)
 
-@login_required
-def qc_project_list(request):
-    projects = Project.objects.select_related('client').order_by('project_name')
-    project_data = []
-    for project in projects:
-        sample_qs   = project.samples.all()
-        total       = sample_qs.count()
-        batched     = sample_qs.filter(batch_memberships__isnull=False).distinct().count()
-        unbatched   = total - batched
-        batch_count = SampleQCBatch.objects.filter(project=project).count()
-        dna_count   = sample_qs.filter(sample_type='DNA').count()
-        rna_count   = sample_qs.filter(sample_type='RNA').count()
-        project_data.append({
-            'project':     project,
-            'total':       total,
-            'batched':     batched,
-            'unbatched':   unbatched,
-            'batch_count': batch_count,
-            'dna_count':   dna_count,
-            'rna_count':   rna_count,
+def _get_projects_by_ids(project_ids):
+    if not isinstance(project_ids, (list, tuple)):
+        raise ValueError('Select valid projects.')
+    try:
+        if any(isinstance(project_id, bool) for project_id in project_ids):
+            raise ValueError
+        normalized_ids = list(dict.fromkeys(int(project_id) for project_id in project_ids))
+    except (TypeError, ValueError):
+        raise ValueError('Select valid projects.')
+
+    if not normalized_ids:
+        raise ValueError('Select at least one project.')
+
+    projects = list(
+        Project.objects.filter(pk__in=normalized_ids)
+        .select_related('client')
+        .order_by('project_name')
+    )
+    if len(projects) != len(normalized_ids):
+        raise ValueError('One or more selected projects could not be found.')
+    return projects
+
+
+def _request_project_ids(request, payload=None, project_id=None):
+    if payload is not None and payload.get('projectIds'):
+        return payload['projectIds']
+    project_ids = request.GET.getlist('project_ids')
+    if project_ids:
+        return project_ids
+    return [project_id] if project_id is not None else []
+
+
+def _project_ids_from_payload(request, project_id=None):
+    try:
+        payload = json.loads(request.body)
+    except json.JSONDecodeError:
+        return None, None, JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
+    if not isinstance(payload, dict):
+        return None, None, JsonResponse({'ok': False, 'error': 'Invalid request data'}, status=400)
+    project_ids = _request_project_ids(request, payload, project_id)
+    try:
+        projects = _get_projects_by_ids(project_ids) if project_ids else []
+    except ValueError as error:
+        return None, payload, JsonResponse({'ok': False, 'error': str(error)}, status=400)
+    return projects, payload, None
+
+
+def _get_batch_ids(batch_ids):
+    if not isinstance(batch_ids, (list, tuple)):
+        raise ValueError('Select valid batches.')
+    try:
+        if any(isinstance(batch_id, bool) for batch_id in batch_ids):
+            raise ValueError
+        normalized_ids = list(dict.fromkeys(int(batch_id) for batch_id in batch_ids))
+    except (TypeError, ValueError):
+        raise ValueError('Select valid batches.')
+    if any(batch_id <= 0 for batch_id in normalized_ids):
+        raise ValueError('Select valid batches.')
+    return normalized_ids
+
+
+def _sample_board_data(sample):
+    return {
+        'id': sample.sample_id,
+        'name': sample.sample_name,
+        'type': sample.sample_type,
+        'case': sample.specimen.case.case_name,
+        'specimen': sample.specimen.specimen_type.specimen_type,
+        'projectId': sample.project_id,
+        'projectName': sample.project.project_name,
+    }
+
+
+def _board_sample_queryset():
+    return Sample.objects.select_related(
+        'project', 'specimen__case', 'specimen__specimen_type'
+    ).order_by('project__project_name', '-sample_id')
+
+
+def _validate_and_normalize_board_batches(payload, valid_sample_project_ids=None):
+    """Validate submitted batch fields and return normalized batch data."""
+    batches = payload.get('batches')
+    if not isinstance(batches, list):
+        raise ValueError('Invalid batch board data.')
+
+    normalized_batches = []
+    seen_batch_ids = set()
+    for batch_data in batches:
+        if not isinstance(batch_data, dict):
+            raise ValueError('Invalid batch board data.')
+
+        raw_id = batch_data.get('id')
+        if raw_id in (None, ''):
+            batch_id = None
+        else:
+            try:
+                batch_id = int(raw_id)
+            except (TypeError, ValueError):
+                raise ValueError('Invalid batch ID.')
+            if batch_id <= 0 or batch_id in seen_batch_ids:
+                raise ValueError('Invalid or duplicate batch ID.')
+            seen_batch_ids.add(batch_id)
+
+        raw_sample_ids = batch_data.get('sampleIds')
+        if not isinstance(raw_sample_ids, list):
+            raise ValueError('Invalid sample assignments.')
+        try:
+            if any(isinstance(sample_id, bool) for sample_id in raw_sample_ids):
+                raise ValueError
+            sample_ids = [int(sample_id) for sample_id in raw_sample_ids]
+        except (TypeError, ValueError):
+            raise ValueError('Invalid sample assignments.')
+        if len(sample_ids) != len(set(sample_ids)) or (
+            valid_sample_project_ids is not None and any(
+                sample_id not in valid_sample_project_ids for sample_id in sample_ids
+            )
+        ):
+            raise ValueError('A sample assignment is invalid for the selected projects.')
+
+        batch_name = batch_data.get('name', '')
+        if not isinstance(batch_name, str):
+            raise ValueError('Batch names must be text.')
+
+        try:
+            batch_date = date.fromisoformat(batch_data.get('date', ''))
+        except (TypeError, ValueError):
+            raise ValueError('Enter a valid batch date.')
+
+        normalized_batches.append({
+            'id': batch_id,
+            'sample_ids': sample_ids,
+            'name': batch_name.strip(),
+            'date': batch_date,
         })
-    return render(request, 'qc/qc_project_list.html', {'project_data': project_data})
+    return normalized_batches
+
+
+def _new_qc_batch_name(sample_ids, sample_project_ids, projects_by_id, provided_name):
+    project_ids = sorted({sample_project_ids[sample_id] for sample_id in sample_ids})
+    project_names = [projects_by_id[project_id].project_name for project_id in project_ids]
+    if len(project_names) > 1 and not provided_name:
+        raise ValueError('Enter a batch name for batches containing samples from multiple projects.')
+    if len(project_names) == 1:
+        prefix = project_names[0]
+    elif len(project_names) > 1:
+        prefix = provided_name
+    else:
+        raise ValueError('A batch must contain at least one sample.')
+    if len(prefix) + len('-SampleQC-') + 4 > 255:
+        raise ValueError('Batch name is too long.')
+    return prefix, project_ids
+
+
+def _board_state_from_payload(projects, payload):
+    batches_data = _validate_and_normalize_board_batches(payload)
+    submitted_batch_ids = {
+        batch_data['id'] for batch_data in batches_data
+        if batch_data['id'] is not None
+    }
+
+    raw_selected_batch_ids = payload.get('selectedBatchIds')
+    if raw_selected_batch_ids is None:
+        raw_selected_batch_ids = list(submitted_batch_ids)
+    selected_batch_ids = _get_batch_ids(raw_selected_batch_ids)
+    if not submitted_batch_ids.issubset(selected_batch_ids):
+        raise ValueError('A batch assignment was not selected for this board.')
+
+    delete_batch_ids = _get_batch_ids(payload.get('deleteBatchIds', []))
+    if not set(delete_batch_ids).issubset(selected_batch_ids):
+        raise ValueError('A batch selected for deletion is not on this board.')
+    if set(delete_batch_ids) & submitted_batch_ids:
+        raise ValueError('A batch cannot be edited and deleted in the same save.')
+
+    existing_batches = list(
+        SampleQCBatch.objects.filter(pk__in=selected_batch_ids)
+        .prefetch_related('batch_samples')
+    )
+    if len(existing_batches) != len(selected_batch_ids):
+        raise ValueError('One or more selected batches could not be found.')
+
+    current_sample_ids = {
+        sample_id
+        for batch in existing_batches
+        for sample_id in batch.batch_samples.values_list('sample_id', flat=True)
+    }
+
+    source_samples = Sample.objects.filter(batch_memberships__isnull=True)
+    if not payload.get('searchAll'):
+        source_samples = source_samples.filter(
+            project_id__in=[project.pk for project in projects]
+        )
+    source_sample_ids = set(source_samples.values_list('sample_id', flat=True))
+    valid_sample_ids = source_sample_ids | current_sample_ids
+
+    submitted_sample_ids = {
+        sample_id
+        for batch_data in batches_data
+        for sample_id in batch_data['sample_ids']
+    }
+    if not submitted_sample_ids.issubset(valid_sample_ids):
+        raise ValueError('A sample assignment is invalid for the selected projects or batches.')
+
+    sample_data = {
+        sample_id: (sample_name, sample_project_id)
+        for sample_id, sample_name, sample_project_id in Sample.objects.filter(
+            pk__in=valid_sample_ids
+        ).values_list('sample_id', 'sample_name', 'project_id')
+    }
+    valid_sample_project_ids = {
+        sample_id: project_id
+        for sample_id, (_, project_id) in sample_data.items()
+    }
+    batches_data = _validate_and_normalize_board_batches(
+        payload, valid_sample_project_ids
+    )
+    projects_by_id = {
+        project.pk: project
+        for project in Project.objects.filter(
+            pk__in=set(valid_sample_project_ids.values())
+        )
+    }
+
+    for batch_data in batches_data:
+        if batch_data['id'] is None and batch_data['sample_ids']:
+            _new_qc_batch_name(
+                batch_data['sample_ids'],
+                valid_sample_project_ids,
+                projects_by_id,
+                batch_data['name'],
+            )
+
+    return {
+        'batches_data': batches_data,
+        'selected_batch_ids': selected_batch_ids,
+        'delete_batch_ids': delete_batch_ids,
+        'existing_batches': {batch.pk: batch for batch in existing_batches},
+        'sample_data': sample_data,
+        'valid_sample_project_ids': valid_sample_project_ids,
+        'projects_by_id': projects_by_id,
+    }
+
+
+def _batch_has_completed_qc(batch):
+    return batch.qc_results.filter(
+        qc_status__in=[SampleQC.PASS, SampleQC.FAIL, SampleQC.CAUTION]
+    ).exists()
 
 
 # BATCH ASSIGNMENT BOARD
 
 @login_required
-def qc_batch_board(request, project_id):
-    project = get_object_or_404(Project, pk=project_id)
+def qc_batch_board(request, project_id=None):
+    raw_project_ids = _request_project_ids(request, project_id=project_id)
+    raw_batch_ids = request.GET.getlist('batch_ids')
+    try:
+        projects = _get_projects_by_ids(raw_project_ids) if raw_project_ids else []
+        batch_ids = _get_batch_ids(raw_batch_ids)
+    except ValueError as error:
+        messages.error(request, str(error))
+        return redirect('qc-batch-board')
 
-    all_samples = (
-        project.samples
-        .select_related('specimen__case', 'specimen__specimen_type')
-        .prefetch_related('qc_results', 'batch_memberships__batch')
-        .order_by('-sample_id')
-    )
-
-    # Only batches that belong to this project
-    batches = (
-        SampleQCBatch.objects
-        .filter(project=project)
-        .prefetch_related('batch_samples__sample')
+    batches = list(
+        SampleQCBatch.objects.filter(pk__in=batch_ids)
+        .select_related('created_by')
+        .prefetch_related('projects', 'batch_samples__sample')
         .order_by('date_batched', 'batch_name')
     )
+    if len(batches) != len(batch_ids):
+        messages.error(request, 'One or more selected batches could not be found.')
+        return redirect('qc-batch-board')
+
+    if not projects and batches:
+        associated_project_ids = {
+            sample_project_id
+            for batch in batches
+            for sample_project_id in batch.batch_samples.values_list(
+                'sample__project_id', flat=True
+            )
+        }
+        if not associated_project_ids:
+            associated_project_ids = {
+                project_pk
+                for batch in batches
+                for project_pk in batch.projects.values_list('pk', flat=True)
+            }
+        projects = list(
+            Project.objects.filter(pk__in=associated_project_ids)
+            .select_related('client')
+            .order_by('project_name')
+        )
+
+    project_ids = [project.pk for project in projects]
+    project_options = Project.objects.select_related('client').order_by('project_name')
+    selected_batch_ids = [batch.pk for batch in batches]
+
+    pool_queryset = _board_sample_queryset().filter(
+        project_id__in=project_ids,
+        batch_memberships__isnull=True,
+    ).distinct()
+    existing_batch_sample_ids = {
+        sample_id
+        for batch in batches
+        for sample_id in batch.batch_samples.values_list('sample_id', flat=True)
+    }
+    all_samples = list(_board_sample_queryset().filter(
+        Q(pk__in=pool_queryset.values('pk'))
+        | Q(pk__in=existing_batch_sample_ids)
+    ).distinct())
 
     batch_list = []
-    batched_sample_ids = set()
+    samples_by_id = {sample.sample_id: sample for sample in all_samples}
     for batch in batches:
-        s_ids = list(batch.batch_samples.values_list('sample__sample_id', flat=True))
+        selected_memberships = batch.batch_samples.all()
+        s_ids = list(
+            selected_memberships.order_by('pk').values_list('sample__sample_id', flat=True)
+        )
         batch_list.append({
             'batch':      batch,
             'sample_ids': s_ids,
-            'dna_count':  batch.batch_samples.filter(sample__sample_type='DNA').count(),
-            'rna_count':  batch.batch_samples.filter(sample__sample_type='RNA').count(),
+            'samples':    [samples_by_id[sample_id] for sample_id in s_ids],
+            'dna_count':  selected_memberships.filter(sample__sample_type='DNA').count(),
+            'rna_count':  selected_memberships.filter(sample__sample_type='RNA').count(),
             'has_qc':     batch.qc_results.exists(),
         })
-        batched_sample_ids.update(s_ids)
 
-    unassigned = [s for s in all_samples if s.sample_id not in batched_sample_ids]
+    unassigned = list(pool_queryset)
 
-    # Recent audit log for this project (last 20 entries)
-    audit_log = (
-        BatchAuditLog.objects
-        .filter(project=project)
-        .select_related('performed_by', 'batch')
-        .order_by('-timestamp')[:20]
-    )
+    audit_log = BatchAuditLog.objects.select_related(
+        'performed_by', 'batch'
+    ).order_by('-timestamp')
+    if project_ids or selected_batch_ids:
+        audit_log = audit_log.filter(
+            Q(projects__in=project_ids) | Q(batch_id__in=selected_batch_ids)
+        ).distinct()
+    audit_log = audit_log[:20]
 
     samples_json = json.dumps({
-        str(s.sample_id): {
-            'id':       s.sample_id,
-            'name':     s.sample_name,
-            'type':     s.sample_type,
-            'case':     s.specimen.case.case_name,
-            'specimen': s.specimen.specimen_type.specimen_type,
-        }
-        for s in all_samples
+        str(sample.sample_id): _sample_board_data(sample)
+        for sample in all_samples
     })
+    pool_samples_json = json.dumps([
+        _sample_board_data(sample) for sample in unassigned
+    ])
 
     batches_json = json.dumps({
         str(b['batch'].pk): {
@@ -267,17 +535,112 @@ def qc_batch_board(request, project_id):
         for b in batch_list
     })
 
-    recommended = _recommend_batches(list(all_samples))
+    recommended = _recommend_batches(unassigned)
 
     return render(request, 'qc/qc_batch_board.html', {
-        'project':      project,
+        'projects':     projects,
+        'project_options': project_options,
+        'project_ids':  project_ids,
+        'project_ids_json': json.dumps(project_ids),
+        'selected_batch_ids_json': json.dumps(selected_batch_ids),
         'all_samples':  all_samples,
         'unassigned':   unassigned,
         'batch_list':   batch_list,
         'samples_json': samples_json,
+        'pool_samples_json': pool_samples_json,
         'batches_json': batches_json,
         'recommended':  json.dumps(recommended),
         'audit_log':    audit_log,
+    })
+
+
+@login_required
+def qc_board_samples(request):
+    """Return unassigned samples for selected projects or an explicit global search."""
+    project_ids = request.GET.getlist('project_ids')
+    search_all = request.GET.get('search_all') == 'true'
+    query = request.GET.get('q', '').strip()
+    try:
+        projects = _get_projects_by_ids(project_ids) if project_ids else []
+    except ValueError as error:
+        return JsonResponse({'ok': False, 'error': str(error)}, status=400)
+
+    samples = _board_sample_queryset().filter(batch_memberships__isnull=True)
+    if search_all:
+        if not query:
+            return JsonResponse({'ok': True, 'samples': []})
+        samples = samples.filter(
+            Q(sample_name__icontains=query)
+            | Q(specimen__case__case_name__icontains=query)
+            | Q(project__project_name__icontains=query)
+        )[:100]
+    else:
+        if not projects:
+            return JsonResponse({'ok': True, 'samples': []})
+        samples = samples.filter(project__in=projects)
+
+    return JsonResponse({
+        'ok': True,
+        'samples': [_sample_board_data(sample) for sample in samples],
+    })
+
+
+@login_required
+def qc_batch_search(request):
+    """Return recent batches or search by batch, project, or sample name."""
+    query = request.GET.get('q', '').strip()
+    batches = SampleQCBatch.objects.all()
+    if query:
+        if len(query) < 2:
+            return JsonResponse({'ok': True, 'batches': []})
+        batches = batches.filter(
+            Q(batch_name__icontains=query)
+            | Q(projects__project_name__icontains=query)
+            | Q(batch_samples__sample__project__project_name__icontains=query)
+            | Q(batch_samples__sample__sample_name__icontains=query)
+        )
+    batches = (
+        batches.distinct()
+        .prefetch_related('projects')
+        .order_by('-date_batched', 'batch_name')[:20]
+    )
+    return JsonResponse({
+        'ok': True,
+        'batches': [{
+            'id': batch.pk,
+            'name': batch.batch_name,
+            'date': batch.date_batched.isoformat(),
+            'projects': [project.project_name for project in batch.projects.all()],
+        } for batch in batches],
+    })
+
+
+@login_required
+def qc_batch_data(request, batch_id):
+    """Return a batch and every sample membership, regardless of project."""
+    batch = get_object_or_404(
+        SampleQCBatch.objects.select_related('created_by').prefetch_related(
+            'projects',
+            'batch_samples__sample__project',
+            'batch_samples__sample__specimen__case',
+            'batch_samples__sample__specimen__specimen_type',
+        ),
+        pk=batch_id,
+    )
+    samples = [membership.sample for membership in batch.batch_samples.all()]
+    project_ids = {
+        sample.project_id for sample in samples
+    } or set(batch.projects.values_list('pk', flat=True))
+    return JsonResponse({
+        'ok': True,
+        'batch': {
+            'id': batch.pk,
+            'name': batch.batch_name,
+            'date': batch.date_batched.isoformat(),
+            'hasQC': batch.qc_results.exists(),
+            'projectIds': sorted(project_ids),
+            'samples': [_sample_board_data(sample) for sample in samples],
+        },
     })
 
 
@@ -302,7 +665,7 @@ def _recommend_batches(samples):
 
 @require_POST
 @login_required
-def qc_diff_preview(request, project_id):
+def qc_diff_preview(request, project_id=None):
     """
     Compares the submitted board state against what's currently in the DB.
     Returns a human-readable diff so the confirmation modal can show it.
@@ -315,70 +678,61 @@ def qc_diff_preview(request, project_id):
       ]
     }
     """
-    project = get_object_or_404(Project, pk=project_id)
     try:
-        payload = json.loads(request.body)
-    except json.JSONDecodeError:
-        return JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
-
-    valid_ids   = set(project.samples.values_list('sample_id', flat=True))
-    sample_names = dict(project.samples.values_list('sample_id', 'sample_name'))
-
-    # Current DB state: batch_id → set of sample_ids
-    db_batches = {}
-    for batch in SampleQCBatch.objects.filter(project=project).prefetch_related('batch_samples'):
-        db_batches[batch.pk] = {
-            'name':       batch.batch_name,
-            'sample_ids': set(batch.batch_samples.values_list('sample__sample_id', flat=True)),
-            'has_qc':     batch.qc_results.exists(),
-        }
+        projects, payload, error_response = _project_ids_from_payload(request, project_id)
+        if error_response:
+            return error_response
+        board = _board_state_from_payload(projects, payload)
+    except ValueError as error:
+        return JsonResponse({'ok': False, 'error': str(error)}, status=400)
 
     changes = []
-
-    for b in payload.get('batches', []):
-        new_ids = set(sid for sid in b.get('sampleIds', []) if sid in valid_ids)
-
-        if b.get('id'):
-            bid = int(b['id'])
-            if bid not in db_batches:
-                continue
-            old_ids  = db_batches[bid]['sample_ids']
-            name     = db_batches[bid]['name']
-            has_qc   = db_batches[bid]['has_qc']
+    for batch_data in board['batches_data']:
+        new_ids = set(batch_data['sample_ids'])
+        batch_id = batch_data['id']
+        if batch_id:
+            batch = board['existing_batches'][batch_id]
+            old_ids = set(batch.batch_samples.values_list('sample_id', flat=True))
             added    = new_ids - old_ids
             removed  = old_ids - new_ids
-
             if added or removed:
-                entry = {
-                    'type':    'modify',
-                    'batch':   name,
-                    'has_qc':  has_qc,
-                    'added':   [sample_names.get(sid, str(sid)) for sid in sorted(added)],
-                    'removed': [sample_names.get(sid, str(sid)) for sid in sorted(removed)],
-                }
-                changes.append(entry)
+                changes.append({
+                    'type': 'modify',
+                    'batch': batch.batch_name,
+                    'has_qc': batch.qc_results.exists(),
+                    'added': [board['sample_data'][sid][0] for sid in sorted(added)],
+                    'removed': [board['sample_data'][sid][0] for sid in sorted(removed)],
+                })
         else:
-            # New virtual batch
             if new_ids:
+                prefix, _ = _new_qc_batch_name(
+                    sorted(new_ids),
+                    board['valid_sample_project_ids'],
+                    board['projects_by_id'],
+                    batch_data['name'],
+                )
                 changes.append({
                     'type':    'create',
-                    'batch':   b.get('name', 'New Batch'),
+                    'batch':   f'{prefix}-SampleQC-(assigned on save)',
                     'has_qc':  False,
-                    'added':   [sample_names.get(sid, str(sid)) for sid in sorted(new_ids)],
+                    'added':   [board['sample_data'][sid][0] for sid in sorted(new_ids)],
                     'removed': [],
                 })
 
-    # Batches in DB that are completely absent from payload → deleted
-    submitted_ids = {int(b['id']) for b in payload.get('batches', []) if b.get('id')}
-    for bid, info in db_batches.items():
-        if bid not in submitted_ids:
-            changes.append({
-                'type':    'delete',
-                'batch':   info['name'],
-                'has_qc':  info['has_qc'],
-                'added':   [],
-                'removed': [sample_names.get(sid, str(sid)) for sid in sorted(info['sample_ids'])],
-            })
+    for batch_id in board['delete_batch_ids']:
+        batch = board['existing_batches'][batch_id]
+        old_ids = set(batch.batch_samples.values_list('sample_id', flat=True))
+        changes.append({
+            'type': 'delete',
+            'batch': batch.batch_name,
+            'has_qc': batch.qc_results.exists(),
+            'error': (
+                'Cannot delete a batch that has completed QC results.'
+                if _batch_has_completed_qc(batch) else ''
+            ),
+            'added': [],
+            'removed': [board['sample_data'][sid][0] for sid in sorted(old_ids)],
+        })
 
     return JsonResponse({'ok': True, 'changes': changes})
 
@@ -387,7 +741,7 @@ def qc_diff_preview(request, project_id):
 
 @require_POST
 @login_required
-def qc_save_board(request, project_id):
+def qc_save_board(request, project_id=None):
     """
     Reconciles the full board state with the DB, writes an audit log entry,
     and ensures every (sample, batch) pair has a SampleQC PENDING stub so
@@ -397,85 +751,96 @@ def qc_save_board(request, project_id):
     Existing SampleQC records are NEVER deleted or overwritten, only new
     ones are created for pairs that don't have one yet.
     """
-    project = get_object_or_404(Project, pk=project_id)
     try:
-        payload = json.loads(request.body)
-    except json.JSONDecodeError:
-        return JsonResponse({'ok': False, 'error': 'Invalid JSON'}, status=400)
+        projects, payload, error_response = _project_ids_from_payload(request, project_id)
+        if error_response:
+            return error_response
+        board = _board_state_from_payload(projects, payload)
+    except ValueError as error:
+        return JsonResponse({'ok': False, 'error': str(error)}, status=400)
 
-    batches_data = payload.get('batches', [])
-    valid_ids    = set(project.samples.values_list('sample_id', flat=True))
-    sample_names = dict(project.samples.values_list('sample_id', 'sample_name'))
-
-    # Snapshot current DB state for diff + deletion guard
-    db_batches_before = {}
-    for batch in SampleQCBatch.objects.filter(project=project).prefetch_related('batch_samples'):
-        db_batches_before[batch.pk] = set(
-            batch.batch_samples.values_list('sample__sample_id', flat=True)
-        )
-
-    diff_summary = []
+    for batch_id in board['delete_batch_ids']:
+        if _batch_has_completed_qc(board['existing_batches'][batch_id]):
+            return JsonResponse({
+                'ok': False,
+                'error': 'Cannot delete a batch that has completed QC results.',
+            }, status=400)
 
     with transaction.atomic():
         processed_batch_ids = []
+        diff_summary = []
+        audit_project_ids = set()
 
-        for b in batches_data:
-            sample_ids = [sid for sid in b.get('sampleIds', []) if sid in valid_ids]
-            try:
-                batch_date = date.fromisoformat(b.get('date', timezone.now().date().isoformat()))
-            except ValueError:
-                batch_date = timezone.now().date()
-
-            if b.get('id'):
-                # Existing batch, reconcile membership
-                batch   = get_object_or_404(SampleQCBatch, pk=b['id'])
-                old_ids = db_batches_before.get(batch.pk, set())
+        for batch_data in board['batches_data']:
+            sample_ids = batch_data['sample_ids']
+            batch_date = batch_data['date']
+            if batch_data['id'] is not None:
+                batch = board['existing_batches'][batch_data['id']]
+                old_ids = set(batch.batch_samples.values_list('sample_id', flat=True))
                 new_ids = set(sample_ids)
 
-                # Only touch memberships, never touch SampleQC rows
                 added   = new_ids - old_ids
                 removed = old_ids - new_ids
 
-                # Remove BatchSample rows for samples no longer in this batch
-                # (only if they have no QC result in this batch)
                 for sid in removed:
-                    qc_exists = SampleQC.objects.filter(
-                        batch=batch, sample_id=sid
-                    ).exists()
-                    if not qc_exists:
+                    # Preserve a membership whenever QC data exists for that sample.
+                    if not SampleQC.objects.filter(batch=batch, sample_id=sid).exists():
                         BatchSample.objects.filter(batch=batch, sample_id=sid).delete()
-                    # If QC exists, leave the BatchSample row, data safety
 
-                # Add new BatchSample rows
+                # Add memberships without replacing existing QC results.
                 for sid in added:
                     BatchSample.objects.get_or_create(batch=batch, sample_id=sid)
 
                 if added or removed:
+                    audit_project_ids.update(
+                        board['valid_sample_project_ids'][sid]
+                        for sid in added | removed
+                    )
                     diff_summary.append({
                         'batch':   batch.batch_name,
-                        'added':   [sample_names.get(sid, str(sid)) for sid in sorted(added)],
-                        'removed': [sample_names.get(sid, str(sid)) for sid in sorted(removed)],
+                        'added':   [board['sample_data'][sid][0] for sid in sorted(added)],
+                        'removed': [board['sample_data'][sid][0] for sid in sorted(removed)],
                     })
 
             else:
-                #  New virtual batch, create in DB now
                 if not sample_ids:
                     continue
+                # Create a batch for a new virtual card.
+                _, batch_project_ids = _new_qc_batch_name(
+                    sample_ids,
+                    board['valid_sample_project_ids'],
+                    board['projects_by_id'],
+                    batch_data['name'],
+                )
                 batch = SampleQCBatch.objects.create(
                     date_batched=batch_date,
                     created_by=request.user,
-                    project=project,
                 )
                 for sid in sample_ids:
                     BatchSample.objects.create(batch=batch, sample_id=sid)
+                batch.projects.set(batch_project_ids)
+                batch.batch_name = batch.generate_batch_name(
+                    [
+                        board['projects_by_id'][project_id].project_name
+                        for project_id in batch_project_ids
+                    ],
+                    user_provided_name=batch_data['name'],
+                )
+                batch.save(update_fields=['batch_name'])
+                audit_project_ids.update(batch_project_ids)
                 diff_summary.append({
                     'batch':   batch.batch_name,
-                    'added':   [sample_names.get(sid, str(sid)) for sid in sorted(sample_ids)],
+                    'added':   [board['sample_data'][sid][0] for sid in sorted(sample_ids)],
                     'removed': [],
                 })
 
-            # Set / verify batch_type 
-            # Derive from the samples currently in the batch
+            member_project_ids = set(
+                batch.batch_samples.values_list(
+                    'sample__project_id', flat=True
+                ).distinct()
+            )
+            batch.projects.set(member_project_ids)
+            # Derive the batch type from its current membership.
             current_types = set(
                 batch.batch_samples
                 .values_list('sample__sample_type', flat=True)
@@ -483,18 +848,16 @@ def qc_save_board(request, project_id):
             )
             if len(current_types) == 1:
                 batch.batch_type = current_types.pop()
-            elif len(current_types) == 0:
-                batch.batch_type = None
-            # (mixed is prevented client-side; if it somehow arrives we leave
-            #  batch_type as-is rather than crash, the board will show a warning)
+            # Mixed sample types are blocked by the board UI; leave the stored
+            # type unchanged if the batch is empty or malformed data bypasses
+            # that client-side check.
             batch.save(update_fields=['batch_type', 'date_batched']
                        if batch.date_batched != batch_date
                        else ['batch_type'])
 
             processed_batch_ids.append(batch.pk)
 
-            # Create PENDING SampleQC stubs for new (sample, batch) pairs 
-            # We only create stubs that don't already exist.
+            # Create PENDING stubs only for sample/batch pairs without QC rows.
             existing_qc_sample_ids = set(
                 SampleQC.objects.filter(batch=batch)
                 .values_list('sample_id', flat=True)
@@ -511,48 +874,40 @@ def qc_save_board(request, project_id):
                     qc_status=SampleQC.PENDING,
                     edited_by=request.user,
                 )
-                # skip_validation=True because all metric fields are null at creation;
-                # the lab will fill them in later through the QC entry form.
+                # All measurements are null at creation; the lab fills them in later.
                 qc.save(skip_validation=True)
 
-        # Handle deletions: batches in DB absent from payload 
-        submitted_ids = {int(b['id']) for b in batches_data if b.get('id')}
-        for bid, old_ids in db_batches_before.items():
-            if bid not in submitted_ids:
-                batch = SampleQCBatch.objects.filter(pk=bid).first()
-                if not batch:
-                    continue
-                if batch.qc_results.filter(
-                    qc_status__in=[SampleQC.PASS, SampleQC.FAIL, SampleQC.CAUTION]
-                ).exists():
-                    # Has real QC data, refuse silent deletion, surface in diff
-                    diff_summary.append({
-                        'batch':   batch.batch_name,
-                        'added':   [],
-                        'removed': [],
-                        'error':   'Cannot delete, has completed QC results. Remove from the board only.',
-                    })
-                else:
-                    # Only PENDING stubs (or none) safe to delete
-                    diff_summary.append({
-                        'batch':   batch.batch_name,
-                        'added':   [],
-                        'removed': [sample_names.get(sid, str(sid)) for sid in sorted(old_ids)],
-                        'deleted': True,
-                    })
-                    # Delete PENDING stubs first (they cascade anyway but be explicit)
-                    SampleQC.objects.filter(batch=batch, qc_status=SampleQC.PENDING).delete()
-                    batch.delete()
+        for batch_id in board['delete_batch_ids']:
+            batch = board['existing_batches'][batch_id]
+            old_sample_ids = set(
+                batch.batch_samples.values_list('sample_id', flat=True)
+            )
+            audit_project_ids.update(
+                batch.batch_samples.values_list('sample__project_id', flat=True)
+            )
+            SampleQC.objects.filter(
+                batch=batch,
+                qc_status=SampleQC.PENDING,
+            ).delete()
+            diff_summary.append({
+                'batch': batch.batch_name,
+                'added': [],
+                'removed': [
+                    board['sample_data'][sid][0]
+                    for sid in sorted(old_sample_ids)
+                ],
+                'deleted': True,
+            })
+            batch.delete()
 
-        # Write audit log
         if diff_summary:
-            BatchAuditLog.objects.create(
-                project=project,
+            audit_log = BatchAuditLog.objects.create(
                 action=BatchAuditLog.ACTION_SAVE,
                 performed_by=request.user,
                 diff_json={'changes': diff_summary},
                 notes=payload.get('notes', ''),
             )
+            audit_log.projects.set(audit_project_ids)
 
     return JsonResponse({'ok': True, 'batchIds': processed_batch_ids})
 
@@ -560,15 +915,24 @@ def qc_save_board(request, project_id):
 # AJAX: AUDIT LOG 
 
 @login_required
-def qc_audit_log(request, project_id):
-    """Returns the last 50 audit entries for a project as JSON (for the log panel)."""
-    project = get_object_or_404(Project, pk=project_id)
-    entries = (
-        BatchAuditLog.objects
-        .filter(project=project)
-        .select_related('performed_by', 'batch')
-        .order_by('-timestamp')[:50]
-    )
+def qc_audit_log(request, project_id=None):
+    """Return recent audit entries for selected projects or board batches."""
+    raw_batch_ids = request.GET.getlist('batch_ids')
+    try:
+        project_ids = _request_project_ids(request, project_id=project_id)
+        projects = _get_projects_by_ids(project_ids) if project_ids else []
+        batch_ids = _get_batch_ids(raw_batch_ids)
+    except ValueError as error:
+        return JsonResponse({'ok': False, 'error': str(error)}, status=400)
+    entries = BatchAuditLog.objects.select_related(
+        'performed_by', 'batch'
+    ).order_by('-timestamp')
+    if projects or batch_ids:
+        entries = entries.filter(
+            Q(projects__in=[project.pk for project in projects])
+            | Q(batch_id__in=batch_ids)
+        ).distinct()
+    entries = entries[:50]
     data = []
     for e in entries:
         data.append({

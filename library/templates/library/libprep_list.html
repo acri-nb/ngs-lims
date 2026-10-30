@@ -11,13 +11,12 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">
-      <i class="fas fa-flask" style="color:var(--accent);margin-right:.5rem;font-size:1.1rem;"></i>
+      <i class="fas fa-book-open" style="color:var(--accent);margin-right:.5rem;font-size:1.1rem;"></i>
       Library Prep
     </h1>
     <p class="page-subtitle">Click a batch to view the plate layout and sample details</p>
   </div>
-  <!--FILTER BAR -->
-  <a href="{% url 'libprep-project-list' %}" class="btn-assign">
+  <a href="{% url 'libprep-new-batch' %}" class="btn-assign">
       <i class="fas fa-plus"></i> New Batch
   </a>
 </div>
@@ -40,7 +39,7 @@
      class="batch-card"
      data-type="{{ batch.workflowType.sample_type|default:'' }}"
      data-name="{{ batch.plate.plate_name|lower|default:'' }}"
-     data-project="{{ batch.project.project_name|lower|default:'' }}"
+     data-project="{% for project in row.projects %}{{ project.project_name|lower }} {% endfor %}"
      data-pending="{{ row.still_pending }}">
 
     <!-- CARD HEADER -->
@@ -50,12 +49,11 @@
           {{ batch.plate.plate_name|default:"Unnamed Batch" }}
         </div>
         <div class="bc-project">
-          {% if batch.project %}
-            {{ batch.project.project_name }}
-            {% if batch.project.client %} · {{ batch.project.client.client_name }}{% endif %}
-          {% else %}
-            <em>No project linked</em>
-          {% endif %}
+          {% for project in row.projects %}
+            {{ project.project_name }}{% if project.client %} · {{ project.client.client_name }}{% endif %}{% if not forloop.last %}, {% endif %}
+          {% empty %}
+            <em>No projects linked</em>
+          {% endfor %}
         </div>
       </div>
 

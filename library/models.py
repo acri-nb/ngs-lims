@@ -386,19 +386,18 @@ class LibraryPrepBatch(models.Model):
     """
     One library-prep run.  One batch = one physical plate.
 
-    batch_name is generated at creation time:
-        {project_name}-Library-{4-digit uppercase hex counter}
-        e.g. ACME2024-Library-003F
+    batch_name is generated at creation time using the project name for
+    single-project batches or a user-provided name for multi-project batches.
+    The name ends with a 4-digit uppercase hex suffix.
 
     plate is created and linked during batch creation, it records the
     physical location (rack + slot) of the plate.
     """
-    project = models.ForeignKey(
+    projects = models.ManyToManyField(
         'samples.Project',
-        on_delete=models.PROTECT,
-        related_name='libprep_batches',
-        verbose_name=_("Project"),
-        null=True, blank=True,
+        blank=True,
+        related_name='libprep_batch_groups',
+        verbose_name=_("Projects"),
     )
     plate = models.OneToOneField(
         'locations.Plate',
@@ -420,7 +419,10 @@ class LibraryPrepBatch(models.Model):
         max_length=200,
         blank=True,
         verbose_name=_("Batch Name"),
-        help_text=_("Auto-generated: {project}-Library-{4HEX}. Do not edit manually."),
+        help_text=_(
+            "Generated from the project name for single-project batches or "
+            "a user-provided name for multi-project batches, followed by a hex suffix."
+        ),
     )
 
     datePrepped = models.DateField(verbose_name=_("Date Prepped"))
@@ -458,6 +460,22 @@ class LibraryPrepBatch(models.Model):
         default=LibraryBatchStatus.PENDING_PREP,
         verbose_name=_("Library Status"),
     )
+
+    @staticmethod
+    def build_batch_name(project_names, hex_suffix, user_provided_name=''):
+        if len(project_names) == 1:
+            name_prefix = project_names[0]
+        elif len(project_names) > 1:
+            name_prefix = user_provided_name.strip()
+            if not name_prefix:
+                raise ValidationError(
+                    _("Enter a batch name for batches containing multiple projects.")
+                )
+        else:
+            raise ValidationError(_("A batch must include at least one project."))
+
+        return f"{name_prefix}-Library-{hex_suffix}"
+
     class Meta:
         ordering            = ['-datePrepped']
         verbose_name        = _("Library Prep Batch")

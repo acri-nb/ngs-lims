@@ -4,6 +4,7 @@ import io
 from datetime import date
 
 import os
+from urllib.parse import urlencode
 from django.template.loader import render_to_string
 from django.http import FileResponse
 from weasyprint import HTML
@@ -14,6 +15,7 @@ from django.contrib import messages
 from django.db import transaction
 from django.db.models import Prefetch
 from django.http import JsonResponse
+from django.urls import reverse
 from django.utils import timezone
 
 from .models import (
@@ -45,8 +47,8 @@ COLS = [f'{c:02d}' for c in range(1, 13)]
 @lab_staff_required
 def libprep_list(request):
     batches = LibraryPrepBatch.objects.select_related(
-        'project', 'project__client', 'workflowType', 'plate'
-    ).order_by('-datePrepped')
+        'workflowType', 'plate'
+    ).prefetch_related('projects__client').order_by('-datePrepped')
 
     batch_data = []
     for batch in batches:
@@ -67,6 +69,7 @@ def libprep_list(request):
 
         batch_data.append({
             'batch':         batch,
+            'projects':       list(batch.projects.all()),
             'total':         total,
             'pending_prep':  pending_prep,
             'pending_qc':    pending_qc,
@@ -130,9 +133,8 @@ def _get_mastermix_steps(batch, reaction_count):
 def libprep_detail(request, batch_id):
     batch = get_object_or_404(
         LibraryPrepBatch.objects.select_related(
-            'project', 'project__client', 'workflowType', 'plate',
-            'plate__rack', 'plate__rack__location',
-        ),
+            'workflowType', 'plate', 'plate__rack', 'plate__rack__location',
+        ).prefetch_related('projects__client'),
         pk=batch_id,
     )
 
@@ -226,7 +228,6 @@ def library_sample_edit(request, sample_id):
     sample = get_object_or_404(
         LibraryPrepSample.objects.select_related(
             'libPrepBatch__workflowType',
-            'libPrepBatch__project',
             'sampleQC__sample__specimen__case',
             'sampleQC__sample__specimen__specimen_type',
             'plateWell',
@@ -343,8 +344,8 @@ def libprep_mastermix_print(request, batch_id):
     """
     batch = get_object_or_404(
         LibraryPrepBatch.objects.select_related(
-            'project', 'project__client', 'workflowType', 'plate',
-        ),
+            'workflowType', 'plate',
+        ).prefetch_related('projects__client'),
         pk=batch_id,
     )
 
@@ -367,8 +368,8 @@ def libprep_mastermix_pdf(request, batch_id):
     """
     batch = get_object_or_404(
         LibraryPrepBatch.objects.select_related(
-            'project', 'project__client', 'workflowType', 'plate',
-        ),
+            'workflowType', 'plate',
+        ).prefetch_related('projects__client'),
         pk=batch_id,
     )
 
@@ -679,8 +680,8 @@ def libprep_prep_sheet_print(request, batch_id):
     takes to the bench. """
     batch = get_object_or_404(
         LibraryPrepBatch.objects.select_related(
-            'project', 'project__client', 'workflowType', 'plate',
-        ),
+            'workflowType', 'plate',
+        ).prefetch_related('projects__client'),
         pk=batch_id,
     )
     prep_rows = _get_prep_sheet_rows(batch)
@@ -900,124 +901,44 @@ def libprep_import_results(request, batch_id):
     return JsonResponse({'ok': True, 'updated': updated, 'skipped': skipped, 'errors': errors})
 
 @lab_staff_required
-def libprep_project_list(request):
-    """
-    Project selection page for new batch creation.
-    Shows SampleQC status breakdown per project.
-    """
-    projects = Project.objects.select_related('client').order_by('project_name')
-
-    project_data = []
-    for project in projects:
-
-        samples   = project.samples.all()
-        dna_count = samples.filter(sample_type='DNA').count()
-        rna_count = samples.filter(sample_type='RNA').count()
-
-        sample_qcs = SampleQC.objects.filter(sample__project=project)
-        qc_total   = sample_qcs.count()
-        qc_pass    = sample_qcs.filter(qc_status=SampleQC.PASS).count()
-        qc_caution = sample_qcs.filter(qc_status=SampleQC.CAUTION).count()
-        qc_fail    = sample_qcs.filter(qc_status=SampleQC.FAIL).count()
-        qc_pending = sample_qcs.filter(qc_status=SampleQC.PENDING).count()
-
-        def pct(n):
-            return round(n / qc_total * 100) if qc_total else 0
-
-        existing_batches = LibraryPrepBatch.objects.filter(project=project).count()
-
-        project_data.append({
-            'project':          project,
-            'dna_count':        dna_count,
-            'rna_count':        rna_count,
-            'qc_total':         qc_total,
-            'qc_pass':          qc_pass,
-            'qc_caution':       qc_caution,
-            'qc_fail':          qc_fail,
-            'qc_pending':       qc_pending,
-            'pct_pass':         pct(qc_pass),
-            'pct_caution':      pct(qc_caution),
-            'pct_fail':         pct(qc_fail),
-            'pct_pending':      pct(qc_pending),
-            'existing_batches': existing_batches,
-        })
-
-    return render(request, 'library/libprep_projects.html', {
-        'project_data': project_data,
-    })
-
-@lab_staff_required
-def libprep_new_batch(request, project_id):
+def libprep_new_batch(request, project_id=None):
     """
     GET: render the drag-and-drop plate builder.
-           Left sidebar: SampleQC records for this project, sorted by status.
+           Left sidebar: SampleQC records grouped by selected project and status.
            Location modal: all racks, grouped by location.
 
     POST: validate inputs, then atomically:
-             1. Generate batch name  (PROJECT-Library-4HEX)
+             1. Generate a project-based or user-provided batch name
              2. Create Plate         (locations.Plate)
              3. Assign to Rack slot
              4. Create LibraryPrepBatch
              5. Create LibraryPrepSample rows (no PlateWell yet filled later)
              6. Write initial audit log entry
     """
-    project = get_object_or_404(
-        Project.objects.select_related('client'),
-        pk=project_id,
-    )
-
     if request.method == 'POST':
-        return _save_new_batch(request, project)
+        try:
+            projects = _get_libprep_projects(request.POST.getlist('project_ids'), project_id)
+        except ValueError as error:
+            messages.error(request, str(error))
+            return redirect('libprep-new-batch')
 
-    from django.db.models import Max
+        if 'placements' not in request.POST:
+            query = urlencode([('project_ids', project.pk) for project in projects])
+            return redirect(f"{reverse('libprep-new-batch')}?{query}")
+        return _save_new_batch(request, projects)
 
-    latest_ids = (
-        SampleQC.objects
-        .filter(sample__project=project)
-        .values('sample')
-        .annotate(latest=Max('created_at'))
-        .values_list('latest', flat=True)
-    )
+    raw_project_ids = request.GET.getlist('project_ids')
+    try:
+        projects = (
+            _get_libprep_projects(raw_project_ids, project_id)
+            if raw_project_ids or project_id is not None
+            else []
+        )
+    except ValueError as error:
+        messages.error(request, str(error))
+        return redirect('libprep-new-batch')
 
-    sample_qcs = (
-        SampleQC.objects
-        .filter(sample__project=project, created_at__in=latest_ids)
-        .select_related('sample')
-        .order_by('sample__sample_name')
-    )
-
-    # SampleQC pks that already appear in a LibraryPrepSample (any batch,
-    # any project) these get pulled into their own "already prepped"
-    # section instead of the normal status buckets.
-    used_qc_ids = set(
-        LibraryPrepSample.objects
-        .filter(sampleQC__in=sample_qcs)
-        .values_list('sampleQC_id', flat=True)
-    )
-
-    STATUS_ORDER  = {SampleQC.PASS: 0, SampleQC.CAUTION: 1, SampleQC.FAIL: 2, SampleQC.PENDING: 3}
-    STATUS_LABELS = {SampleQC.PASS: 'Pass', SampleQC.CAUTION: 'Caution',
-                      SampleQC.FAIL: 'Fail', SampleQC.PENDING: 'Pending'}
-
-    qc_pass, qc_caution, qc_fail, qc_pending, qc_already_used = [], [], [], [], []
-
-    for q in sample_qcs:
-        if q.pk in used_qc_ids:
-            qc_already_used.append(q)
-        elif q.qc_status == SampleQC.PASS:
-            qc_pass.append(q)
-        elif q.qc_status == SampleQC.CAUTION:
-            qc_caution.append(q)
-        elif q.qc_status == SampleQC.FAIL:
-            qc_fail.append(q)
-        elif q.qc_status == SampleQC.PENDING:
-            qc_pending.append(q)
-
-    qc_already_used.sort(
-        key=lambda q: (STATUS_ORDER.get(q.qc_status, 99), q.sample.sample_id)
-    )
-    for q in qc_already_used:
-        q.status_label = STATUS_LABELS.get(q.qc_status, q.qc_status)
+    project_sample_groups = _libprep_project_sample_groups(projects)
 
     workflow_types = WorkflowType.objects.order_by('workflowType')
 
@@ -1027,7 +948,7 @@ def libprep_new_batch(request, project_id):
 
     # Annotate each rack with occupancy so the location modal can grey out
     # racks that have no free slots, before the person opens the slot grid.
-    
+
     for rack in racks:
         rack.total_slots = rack.rows * rack.cols * 2
         rack.occupied_count = Plate.objects.filter(
@@ -1038,12 +959,11 @@ def libprep_new_batch(request, project_id):
 
 
     return render(request, 'library/libprep_newbatch.html', {
-        'project':         project,
-        'qc_pass':         qc_pass,
-        'qc_caution':      qc_caution,
-        'qc_fail':         qc_fail,
-        'qc_pending':      qc_pending,
-        'qc_already_used': qc_already_used,
+        'projects':        projects,
+        'project_options': Project.objects.order_by('project_name'),
+        'project_ids':     [project.pk for project in projects],
+        'project_ids_json': json.dumps([project.pk for project in projects]),
+        'project_sample_groups': project_sample_groups,
         'workflow_types':  workflow_types,
         'racks':           racks,
         'rows':            ROWS,
@@ -1051,7 +971,110 @@ def libprep_new_batch(request, project_id):
         'today':           date.today().isoformat(),
     })
 
-def _validate_batch_composition(placements, workflow):
+
+def _libprep_project_sample_groups(projects):
+    if not projects:
+        return []
+
+    from django.db.models import Max
+
+    latest_ids = (
+        SampleQC.objects
+        .filter(sample__project__in=projects)
+        .values('sample')
+        .annotate(latest=Max('created_at'))
+        .values_list('latest', flat=True)
+    )
+    sample_qcs = list(
+        SampleQC.objects
+        .filter(sample__project__in=projects, created_at__in=latest_ids)
+        .select_related('sample', 'sample__project')
+        .order_by('sample__project__project_name', 'sample__sample_name')
+    )
+    used_qc_ids = set(
+        LibraryPrepSample.objects
+        .filter(sampleQC__in=sample_qcs)
+        .values_list('sampleQC_id', flat=True)
+    )
+    status_order = {
+        SampleQC.PASS: 0,
+        SampleQC.CAUTION: 1,
+        SampleQC.FAIL: 2,
+        SampleQC.PENDING: 3,
+    }
+    status_labels = {
+        SampleQC.PASS: 'Pass',
+        SampleQC.CAUTION: 'Caution',
+        SampleQC.FAIL: 'Fail',
+        SampleQC.PENDING: 'Pending',
+    }
+
+    groups = []
+    for project in projects:
+        group = {
+            'project': project,
+            'qc_pass': [],
+            'qc_caution': [],
+            'qc_fail': [],
+            'qc_pending': [],
+            'qc_already_used': [],
+        }
+        for qc in sample_qcs:
+            if qc.sample.project_id != project.pk:
+                continue
+            if qc.pk in used_qc_ids:
+                qc.status_label = status_labels.get(qc.qc_status, qc.qc_status)
+                group['qc_already_used'].append(qc)
+            elif qc.qc_status == SampleQC.PASS:
+                group['qc_pass'].append(qc)
+            elif qc.qc_status == SampleQC.CAUTION:
+                group['qc_caution'].append(qc)
+            elif qc.qc_status == SampleQC.FAIL:
+                group['qc_fail'].append(qc)
+            elif qc.qc_status == SampleQC.PENDING:
+                group['qc_pending'].append(qc)
+        group['qc_already_used'].sort(
+            key=lambda qc: (status_order.get(qc.qc_status, 99), qc.sample.sample_id)
+        )
+        groups.append(group)
+    return groups
+
+
+@lab_staff_required
+def libprep_project_samples(request):
+    try:
+        projects = _get_libprep_projects(request.GET.getlist('project_ids'))
+    except ValueError as error:
+        if request.GET.getlist('project_ids'):
+            return JsonResponse({'ok': False, 'error': str(error)}, status=400)
+        projects = []
+    html = render_to_string(
+        'library/_libprep_project_sample_groups.html',
+        {'project_sample_groups': _libprep_project_sample_groups(projects)},
+        request=request,
+    )
+    return JsonResponse({'ok': True, 'html': html})
+
+
+def _get_libprep_projects(project_ids, fallback_project_id=None):
+    if not project_ids and fallback_project_id is not None:
+        project_ids = [fallback_project_id]
+    try:
+        normalized_ids = list(dict.fromkeys(int(project_id) for project_id in project_ids))
+    except (TypeError, ValueError):
+        raise ValueError('Select valid projects.')
+    if not normalized_ids:
+        raise ValueError('Select at least one project.')
+    projects = list(
+        Project.objects.filter(pk__in=normalized_ids)
+        .select_related('client')
+        .order_by('project_name')
+    )
+    if len(projects) != len(normalized_ids):
+        raise ValueError('One or more selected projects could not be found.')
+    return projects
+
+def _validate_batch_composition(placements, workflow, project_ids=None):
     """
     Returns blocking errors and acknowledgable warnings for this batch.
 
@@ -1077,6 +1100,8 @@ def _validate_batch_composition(placements, workflow):
         return errors, warnings
 
     qcs = SampleQC.objects.filter(pk__in=non_control_ids).select_related('sample')
+    if project_ids is not None:
+        qcs = qcs.filter(sample__project_id__in=project_ids)
     qc_by_id = {str(q.pk): q for q in qcs}
 
     mismatched = []
@@ -1105,7 +1130,12 @@ def _validate_batch_composition(placements, workflow):
     return errors, warnings
 
 
-def _save_new_batch(request, project):
+def _libprep_builder_url(projects):
+    query = urlencode([('project_ids', project.pk) for project in projects])
+    return f"{reverse('libprep-new-batch')}?{query}"
+
+
+def _save_new_batch(request, projects):
     """
     Atomically creates:
       - Plate (locations.Plate) with rack assignment
@@ -1120,10 +1150,11 @@ def _save_new_batch(request, project):
         notes             – optional free text
         rack_id           – Rack pk (from location modal)
         rack_slot         – slot string e.g. "A1T" or "B2B"
+        project_ids       – selected Project pks
+        batch_name_prefix – required for batches containing multiple projects
 
     Batch naming convention:
-        {project_name}-Library-{4-digit uppercase hex counter}
-        Example: ACME2024-Library-003F
+        {name_prefix}-Library-{4-digit uppercase hex counter}
         The counter is global across all LibraryPrepBatch rows.
     """
     workflow_id    = request.POST.get('workflow_type_id', '').strip()
@@ -1132,6 +1163,7 @@ def _save_new_batch(request, project):
     notes          = request.POST.get('notes', '').strip()
     rack_id        = request.POST.get('rack_id', '').strip()
     rack_slot      = request.POST.get('rack_slot', '').strip()
+    batch_name_prefix = request.POST.get('batch_name_prefix', '').strip()
     warnings_acknowledged = (
         request.POST.get('warnings_acknowledged') == 'true'
     )
@@ -1166,22 +1198,49 @@ def _save_new_batch(request, project):
     if errors:
         for e in errors:
             messages.error(request, e)
-        return redirect('libprep-new-batch', project_id=project.pk)
+        return redirect(_libprep_builder_url(projects))
 
     workflow = get_object_or_404(WorkflowType, pk=workflow_id)
     rack     = get_object_or_404(Rack.objects.select_related('location'), pk=rack_id)
 
-    composition_errors, composition_warnings = _validate_batch_composition(placements, workflow)
+    project_ids = [project.pk for project in projects]
+    composition_errors, composition_warnings = _validate_batch_composition(
+        placements, workflow, project_ids
+    )
     if composition_errors or (composition_warnings and not warnings_acknowledged):
         for e in composition_errors + composition_warnings:
             messages.error(request, e)
-        return redirect('libprep-new-batch', project_id=project.pk)
+        return redirect(_libprep_builder_url(projects))
+
+    placed_qc_ids = {
+        str(info['qcId'])
+        for info in placements.values()
+        if not info.get('isControl', False)
+    }
+    source_qcs = list(
+        SampleQC.objects.filter(
+            pk__in=placed_qc_ids,
+            sample__project_id__in=project_ids,
+        ).select_related('sample__project')
+    )
+    if {str(qc.pk) for qc in source_qcs} != placed_qc_ids:
+        messages.error(request, 'One or more selected samples are not part of the selected projects.')
+        return redirect(_libprep_builder_url(projects))
+    source_qcs_by_id = {str(qc.pk): qc for qc in source_qcs}
+    projects_by_id = {project.pk: project for project in projects}
+    batch_project_ids = {
+        qc.sample.project_id for qc in source_qcs
+    }
+    selected_project_names = [
+        projects_by_id[project_id].project_name
+        for project_id in sorted(projects_by_id)
+    ]
 
     try:
         prepped_date = date.fromisoformat(date_str)
     except ValueError:
         messages.error(request, 'Invalid date format.')
-        return redirect('libprep-new-batch', project_id=project.pk)
+        return redirect(_libprep_builder_url(projects))
 
     # rack_slot from the template is e.g. "A1T" or "B2B"
     # We store just the base slot (e.g. "A1") in Plate.rack_location and
@@ -1197,15 +1256,22 @@ def _save_new_batch(request, project):
             f'Rack slot {rack_slot} in {rack.rack_name} is already occupied '
             f'by plate "{existing_plate.plate_name}". Please choose a different slot.'
         )
-        return redirect('libprep-new-batch', project_id=project.pk)
+        return redirect(_libprep_builder_url(projects))
 
-    # Convention: {ProjectName}-Library-{4-digit hex, global counter}
-    # The counter is simply the next LibraryPrepBatch pk expressed in hex.
-    # Since we don't know the pk yet, we use the current total count + 1
-    # and pad to 4 hex digits.
+    # The project-set naming rule supplies the prefix; this global counter is
+    # the hexadecimal suffix shared by library prep batch names.
     total_batches = LibraryPrepBatch.objects.count()
     hex_suffix    = format(total_batches + 1, '04X')        # e.g. "003F"
-    batch_name    = f"{project.project_name}-Library-{hex_suffix}"
+    try:
+        batch_name = LibraryPrepBatch.build_batch_name(
+            selected_project_names,
+            hex_suffix,
+            user_provided_name=batch_name_prefix,
+        )
+    except ValidationError as error:
+        for message in error.messages:
+            messages.error(request, message)
+        return redirect(_libprep_builder_url(projects))
 
     with transaction.atomic():
 
@@ -1245,7 +1311,6 @@ def _save_new_batch(request, project):
         )
 
         batch = LibraryPrepBatch.objects.create(
-            project=project,
             plate=plate,
             workflowType=workflow,
             datePrepped=prepped_date,
@@ -1255,6 +1320,7 @@ def _save_new_batch(request, project):
             createdBy=request.user,
             status=LibraryBatchStatus.PENDING_PREP,
         )
+        batch.projects.set(batch_project_ids)
 
         # 5c. Create LibraryPrepSample rows
         # PlateWell is intentionally left null filled when the batch is
@@ -1278,7 +1344,7 @@ def _save_new_batch(request, project):
                 )
             else:
                 try:
-                    source_qc = SampleQC.objects.select_related('sample').get(pk=int(qc_id))
+                    source_qc = source_qcs_by_id[str(int(qc_id))]
                     # Prep math runs off the sample's own original intake
                     # values, not the QC measurement. SampleQC only gates
                     # which samples are eligible for a batch (Pass/
@@ -1370,7 +1436,7 @@ def _save_new_batch(request, project):
     return redirect('libprep-detail', batch_id=batch.pk)
 
 @lab_staff_required
-def libprep_check_batch(request, project_id):
+def libprep_check_batch(request, project_id=None):
     """AJAX pre-flight check, called before the confirm modal opens."""
     if request.method != 'POST':
         return JsonResponse({'ok': False, 'errors': ['Invalid request method.']}, status=405)
@@ -1382,6 +1448,10 @@ def libprep_check_batch(request, project_id):
         return JsonResponse({'ok': False, 'errors': ['Select a workflow type first.']})
 
     workflow = get_object_or_404(WorkflowType, pk=workflow_id)
+    try:
+        projects = _get_libprep_projects(request.POST.getlist('project_ids'), project_id)
+    except ValueError as error:
+        return JsonResponse({'ok': False, 'errors': [str(error)]}, status=400)
 
     try:
         placements = json.loads(placements_raw) if placements_raw else {}
@@ -1394,5 +1464,7 @@ def libprep_check_batch(request, project_id):
         if isinstance(v, dict) and v.get('qcId')
     }
 
-    errors, warnings = _validate_batch_composition(placements, workflow)
+    errors, warnings = _validate_batch_composition(
+        placements, workflow, [project.pk for project in projects]
+    )
     return JsonResponse({'ok': not errors, 'errors': errors, 'warnings': warnings})

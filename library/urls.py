@@ -12,8 +12,8 @@ urlpatterns = [
     path('batch/<int:batch_id>/import/', views.libprep_import_results, name='libprep-import-results'),
     path('batch/<int:batch_id>/qc-gates/save/', views.libprep_qc_gates_save, name='libprep-qc-gates-save'),
 
-    path('projects/',                       views.libprep_project_list, name='libprep-project-list'),
-    path('newbatch/<int:project_id>/',      views.libprep_new_batch,    name='libprep-new-batch'),
-    path('newbatch/<int:project_id>/check/', views.libprep_check_batch, name='libprep-check-batch'),
+    path('newbatch/',                       views.libprep_new_batch,    name='libprep-new-batch'),
+    path('newbatch/samples/',               views.libprep_project_samples, name='libprep-project-samples'),
+    path('newbatch/check/',                 views.libprep_check_batch, name='libprep-check-batch'),
     
 ]

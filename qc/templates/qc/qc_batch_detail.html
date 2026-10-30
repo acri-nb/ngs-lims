@@ -25,9 +25,9 @@
       {% endif %}
     </div>
     <div class="detail-meta">
-      {% if batch.project %}
-      <span><i class="fas fa-project-diagram"></i> {{ batch.project.project_name }} &nbsp;·&nbsp; {{ batch.project.client.client_name }}</span>
-      {% endif %}
+      {% for project in batch_projects %}
+      <span><i class="fas fa-project-diagram"></i> {{ project.project_name }} &nbsp;·&nbsp; {{ project.client.client_name }}</span>
+      {% endfor %}
       <span><i class="fas fa-calendar-alt"></i> {{ batch.date_batched|date:"F j, Y" }}</span>
       <span><i class="fas fa-user"></i> {{ batch.created_by.get_full_name|default:batch.created_by.username }}</span>
     </div>
@@ -42,11 +42,9 @@
     <a href="{% url 'qc-batch-list' %}" class="btn-back">
       <i class="fas fa-arrow-left"></i> All Batches
     </a>
-    {% if batch.project %}
-    <a href="{% url 'qc-batch-board' batch.project.pk %}" class="btn-export" >
+    <a href="{% url 'qc-batch-board' %}?batch_ids={{ batch.pk }}" class="btn-export" >
       <i class="fas fa-edit"></i> Edit Assignments
     </a>
-    {% endif %}
   
     <button class="btn-export" onclick="openGatesModal()">
       <i class="fas fa-sliders-h"></i> Edit QC Gates
@@ -197,9 +195,7 @@
   <div class="empty-table">
     <i class="fas fa-vials" style="font-size:2rem;margin-bottom:.75rem;display:block;color:var(--border);"></i>
     No QC records yet for this batch.
-    {% if batch.project %}
-    <br><a href="{% url 'qc-batch-board' batch.project.pk %}" style="color:var(--accent);">Assign samples</a> to this batch first.
-    {% endif %}
+    <br><a href="{% url 'qc-batch-board' %}?batch_ids={{ batch.pk }}" style="color:var(--accent);">Assign samples</a> to this batch first.
   </div>
   {% endif %}
 </div>

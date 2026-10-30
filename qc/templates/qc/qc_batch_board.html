@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Batch Board | {{ project.project_name }}{% endblock %}
+{% block title %}Batch Board | QC{% endblock %}
 {% load static %}
 {% block content %}
 
@@ -11,19 +11,16 @@
 
 <!-- BREADCRUMB -->
 <nav style="font-size:.8rem;color:var(--text-muted);margin-bottom:1.25rem;">
-  <a href="{% url 'qc-project-list' %}" style="color:var(--accent);text-decoration:none;">QC</a>
+  <a href="{% url 'qc-batch-list' %}" style="color:var(--accent);text-decoration:none;">QC</a>
   <span style="margin:0 .4rem;">/</span>
-  <span>{{ project.project_name }}</span>
+  <span>Assign batches</span>
 </nav>
 
 <!-- BOARD HEADER -->
 <div class="board-header">
   <div>
-    <div class="board-title">{{ project.project_name }}</div>
-    <div class="board-subtitle">
-      {{ project.client.client_name }} &nbsp;·&nbsp; {{ project.sequencing_type }}
-      &nbsp;·&nbsp; {{ all_samples|length }} sample{{ all_samples|length|pluralize }}
-    </div>
+    <div class="board-title">QC Batch Assignment</div>
+    <div class="board-subtitle">Select source projects, add existing batches, or create a new batch.</div>
   </div>
   <div class="board-actions">
     <button class="btn-ghost-sm" id="btnAudit">
@@ -43,12 +40,46 @@
 
   <!-- LEFT: POOL -->
   <div class="pool-panel">
+    <div class="pool-project-picker">
+      <label class="form-label mb-1 pool-project-title" for="poolProjectToggle">Sample source projects</label>
+      <div class="pool-project-dropdown" id="poolProjectDropdown">
+        <button class="btn btn-outline-secondary btn-sm w-100 pool-project-toggle"
+                id="poolProjectToggle" type="button" aria-expanded="false"
+                aria-controls="poolProjectMenu">
+          <span id="poolProjectSelection">Choose projects</span>
+          <i class="fas fa-chevron-down" aria-hidden="true"></i>
+        </button>
+        <div class="pool-project-menu" id="poolProjectMenu" hidden>
+          <input type="search" class="form-control form-control-sm pool-project-search"
+                 id="poolProjectSearch" placeholder="Search projects…"
+                 aria-label="Search projects">
+          <div class="pool-project-options" id="poolProjectOptions">
+        {% for project in project_options %}
+            <label class="pool-project-option">
+              <input class="form-check-input" type="checkbox" value="{{ project.pk }}"
+                     {% if project.pk in project_ids %}checked{% endif %}>
+              <span>{{ project.project_name }}</span>
+            </label>
+        {% endfor %}
+            <div class="pool-project-no-results small text-muted" id="poolProjectNoResults" hidden>
+              No matching projects
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="form-text" id="poolProjectsHelp">Choose one or more projects to populate the sample pool.</div>
+    </div>
     <div class="pool-panel-header">
       <span class="pool-title">Unassigned</span>
       <span class="pool-count" id="poolCount">{{ unassigned|length }}</span>
     </div>
     <div class="pool-search">
-      <input type="text" id="poolSearch" placeholder="Search samples…">
+      <input type="search" class="form-control form-control-sm" id="poolSearch" placeholder="Search samples…">
+      <div class="form-check small mt-2">
+        <input class="form-check-input" type="checkbox" id="searchAllProjects">
+        <label class="form-check-label align-middle" for="searchAllProjects">Search all projects</label>
+      </div>
+      <div class="small text-muted mt-1" id="poolSearchStatus" aria-live="polite"></div>
     </div>
     <div class="pool-filter-row">
       <button class="filter-btn active" data-filter="all">All</button>
@@ -66,6 +97,8 @@
            data-type="{{ sample.sample_type }}"
            data-name="{{ sample.sample_name }}"
            data-case="{{ sample.specimen.case.case_name }}"
+           data-project-id="{{ sample.project_id }}"
+           data-project-name="{{ sample.project.project_name }}"
            draggable="true"
            ondragstart="onDragStart(event)"
            ondragend="onDragEnd(event)">
@@ -73,13 +106,17 @@
         <span class="chip-type chip-type-{{ sample.sample_type|lower }}">{{ sample.sample_type }}</span>
         <div class="chip-info">
           <div class="chip-name">{{ sample.sample_name }}</div>
-          <div class="chip-case">{{ sample.specimen.case.case_name }}</div>
+          <div class="chip-sample-subtext">{{ sample.project.project_name }}</div>
         </div>
       </div>
       {% endfor %}
       <div id="poolEmptyState" style="text-align:center;padding:2rem 1rem;color:var(--text-muted);font-size:.82rem;{% if unassigned %}display:none;{% endif %}">
+        {% if project_ids %}
         <i class="fas fa-check-circle" style="color:var(--success);display:block;font-size:1.5rem;margin-bottom:.5rem;"></i>
-        All samples assigned
+        No unassigned samples in the selected projects
+        {% else %}
+        Select projects to load samples
+        {% endif %}
       </div>
     </div>
   </div>
@@ -87,10 +124,18 @@
   <!-- RIGHT: BATCHES -->
   <div class="batches-panel">
     <div class="batches-toolbar">
-      <span class="batches-title">Batches</span>
+      <div>
+        <label class="batches-title mb-1" for="batchSearch">Batches on board</label>
+        <div class="batch-search-wrap">
+          <input type="search" class="form-control form-control-sm" id="batchSearch"
+                 placeholder="Search batches by name, project, or sample…"
+                 autocomplete="off">
+          <div class="list-group batch-search-results" id="batchSearchResults" role="listbox"></div>
+        </div>
+      </div>
       <span style="font-size:.75rem;color:var(--text-muted);">
         <i class="fas fa-info-circle"></i>&nbsp;
-        Changes are saved only when you click <strong>Save</strong>
+        Add existing batches from search, or create a new one. Changes save when you click <strong>Save</strong>.
       </span>
     </div>
     <div class="batches-grid" id="batchesGrid">
@@ -104,8 +149,12 @@
           <input type="date" class="batch-date-input"
                  value="{{ row.batch.date_batched|date:'Y-m-d' }}"
                  onchange="markDirty()">
-          <button class="batch-delete-btn" onclick="removeCard({{ row.batch.pk }})"
-                  title="Remove batch">
+          <button class="batch-delete-btn" onclick="removeBatchFromBoard({{ row.batch.pk }})"
+                  title="Remove from board without changing the saved batch">
+            <i class="fas fa-times"></i>
+          </button>
+          <button class="batch-delete-btn" onclick="deleteBatch({{ row.batch.pk }})"
+                  title="Delete batch">
             <i class="fas fa-trash-alt"></i>
           </button>
         </div>
@@ -121,13 +170,15 @@
              ondragover="onDragOver(event)"
              ondrop="onDrop(event,{{ row.batch.pk }})"
              ondragleave="onDragLeave(event)">
-          {% for sample in all_samples %}{% if sample.sample_id in row.sample_ids %}
+          {% for sample in row.samples %}
           <div class="sample-chip"
-               id="chip-{{ sample.sample_id }}"
+               id="chip-{{ sample.sample_id }}-batch-{{ row.batch.pk }}"
                data-id="{{ sample.sample_id }}"
                data-type="{{ sample.sample_type }}"
                data-name="{{ sample.sample_name }}"
                data-case="{{ sample.specimen.case.case_name }}"
+               data-project-id="{{ sample.project_id }}"
+               data-project-name="{{ sample.project.project_name }}"
                draggable="true"
                ondragstart="onDragStart(event)"
                ondragend="onDragEnd(event)">
@@ -135,10 +186,10 @@
             <span class="chip-type chip-type-{{ sample.sample_type|lower }}">{{ sample.sample_type }}</span>
             <div class="chip-info">
               <div class="chip-name">{{ sample.sample_name }}</div>
-              <div class="chip-case">{{ sample.specimen.case.case_name }}</div>
+              <div class="chip-sample-subtext">{{ sample.project.project_name }}</div>
             </div>
           </div>
-          {% endif %}{% endfor %}
+          {% endfor %}
           <div class="drop-hint" id="hint-{{ row.batch.pk }}"
                style="{% if row.sample_ids %}display:none{% endif %}">
             Drop samples here
@@ -209,7 +260,7 @@
     <div class="modal-title"><i class="fas fa-magic" style="color:var(--accent);margin-right:.4rem;"></i>Auto Split Recommendation</div>
     <div class="modal-desc">
       DNA and RNA are kept in separate batches, max 60 samples each.
-      Applying this will replace your current unsaved layout.
+      Applying this creates new batches from the current pool and leaves existing batches unchanged.
     </div>
     <ul class="rec-list" id="recList"></ul>
     <div class="modal-footer">
@@ -221,12 +272,18 @@
 
 <!--  DATA  -->
 <script>
-const PROJECT_ID    = {{ project.pk }};
+let PROJECT_IDS     = {{ project_ids_json|safe }};
+const SELECTED_BATCH_IDS = {{ selected_batch_ids_json|safe }};
 const SAMPLES_DATA  = {{ samples_json|safe }};
-const RECOMMENDED   = {{ recommended|safe }};
-const DIFF_URL      = "{% url 'qc-diff-preview' project.pk %}";
-const SAVE_URL      = "{% url 'qc-save-board'   project.pk %}";
-const AUDIT_URL     = "{% url 'qc-audit-log'    project.pk %}";
+let POOL_SAMPLES    = {{ pool_samples_json|safe }};
+let RECOMMENDED     = {{ recommended|safe }};
+const DIFF_URL      = "{% url 'qc-diff-preview' %}";
+const SAVE_URL      = "{% url 'qc-save-board' %}";
+const AUDIT_URL     = "{% url 'qc-audit-log' %}";
+const SAMPLES_URL   = "{% url 'qc-board-samples' %}";
+const BATCH_SEARCH_URL = "{% url 'qc-batch-search' %}";
+const BATCH_DATA_URL_TEMPLATE = "{% url 'qc-batch-data' 0 %}";
+const BATCH_IDS = new Set(SELECTED_BATCH_IDS);
 const CSRF_TOKEN    = "{{ csrf_token }}";
 
 </script>

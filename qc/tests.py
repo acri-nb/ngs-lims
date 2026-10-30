@@ -1,7 +1,9 @@
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.urls import reverse
 from django.test import TestCase
+import json
 from django.contrib.auth import get_user_model
 
 from samples.models import Client, Case, SpecimenType, Specimen, Project, Sample
@@ -29,34 +31,52 @@ class QCTestBase(TestCase):
             specimen=self.specimen, project=self.project, sample_type=Sample.RNA
         )
 
+    def make_batch(self, **kwargs):
+        fields = {"date_batched": "2026-01-01", "created_by": self.user}
+        fields.update(kwargs)
+        batch = SampleQCBatch.objects.create(**fields)
+        batch.projects.add(self.project)
+        return batch
+
 
 class SampleQCBatchModelTests(QCTestBase):
     def test_batch_name_auto_generated_on_save(self):
-        batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
-        )
+        batch = self.make_batch()
         expected_hex = format(batch.id, "04X")
-        self.assertEqual(batch.batch_name, f"ACME2024-SampleQC-{expected_hex}")
+        self.assertEqual(batch.batch_name, f"SampleQC-{expected_hex}")
+
+    def test_batch_name_uses_single_project_name(self):
+        batch = self.make_batch()
+        self.assertEqual(
+            batch.generate_batch_name([self.project.project_name]),
+            f"ACME2024-SampleQC-{format(batch.id, '04X')}",
+        )
+
+    def test_multi_project_batch_name_requires_custom_name(self):
+        batch = self.make_batch()
+        with self.assertRaises(ValidationError):
+            batch.generate_batch_name(["ACME2024", "OtherProject"])
+
+    def test_multi_project_batch_name_uses_custom_name(self):
+        batch = self.make_batch()
+        self.assertEqual(
+            batch.generate_batch_name(
+                ["ACME2024", "OtherProject"],
+                user_provided_name="CombinedRun",
+            ),
+            f"CombinedRun-SampleQC-{format(batch.id, '04X')}",
+        )
 
     def test_batch_name_not_regenerated_if_already_set(self):
-        batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01",
-            project=self.project,
-            created_by=self.user,
-            batch_name="CUSTOM-NAME",
-        )
+        batch = self.make_batch(batch_name="CUSTOM-NAME")
         self.assertEqual(batch.batch_name, "CUSTOM-NAME")
 
     def test_str_returns_batch_name(self):
-        batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
-        )
+        batch = self.make_batch()
         self.assertEqual(str(batch), batch.batch_name)
 
     def test_sample_count_property(self):
-        batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
-        )
+        batch = self.make_batch()
         self.assertEqual(batch.sample_count, 0)
         BatchSample.objects.create(batch=batch, sample=self.dna_sample)
         BatchSample.objects.create(batch=batch, sample=self.rna_sample)
@@ -66,9 +86,7 @@ class SampleQCBatchModelTests(QCTestBase):
 class BatchSampleModelTests(QCTestBase):
     def setUp(self):
         super().setUp()
-        self.batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
-        )
+        self.batch = self.make_batch()
 
     def test_str(self):
         bs = BatchSample.objects.create(batch=self.batch, sample=self.dna_sample)
@@ -81,9 +99,7 @@ class BatchSampleModelTests(QCTestBase):
                 BatchSample.objects.create(batch=self.batch, sample=self.dna_sample)
 
     def test_same_sample_allowed_in_different_batches(self):
-        other_batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-02", project=self.project, created_by=self.user
-        )
+        other_batch = self.make_batch(date_batched="2026-01-02")
         BatchSample.objects.create(batch=self.batch, sample=self.dna_sample)
         # Should not raise — uniqueness is scoped per batch.
         BatchSample.objects.create(batch=other_batch, sample=self.dna_sample)
@@ -92,24 +108,417 @@ class BatchSampleModelTests(QCTestBase):
 class BatchAuditLogModelTests(QCTestBase):
     def test_str_and_defaults(self):
         log = BatchAuditLog.objects.create(
-            project=self.project,
             action=BatchAuditLog.ACTION_CREATE,
             performed_by=self.user,
         )
+        log.projects.add(self.project)
         self.assertEqual(log.diff_json, {})
         self.assertIn("Batch created", str(log))
         self.assertIn(str(self.project), str(log))
 
     def test_batch_nullable_on_delete_set_null(self):
-        batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
-        )
+        batch = self.make_batch()
         log = BatchAuditLog.objects.create(
-            project=self.project, batch=batch, action=BatchAuditLog.ACTION_SAVE, performed_by=self.user
+            batch=batch, action=BatchAuditLog.ACTION_SAVE, performed_by=self.user
         )
+        log.projects.add(self.project)
         batch.delete()
         log.refresh_from_db()
         self.assertIsNone(log.batch)
+
+
+class QCMultiProjectAssignmentViewTests(QCTestBase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+        self.other_project = Project.objects.create(
+            client=self.client_obj,
+            project_name="ACME2025",
+            sequencing_type="RNA-Seq",
+        )
+        self.other_sample = Sample.objects.create(
+            specimen=self.specimen,
+            project=self.other_project,
+            sample_type=Sample.RNA,
+        )
+
+    def post_json(self, url_name, payload, *args):
+        return self.client.post(
+            reverse(url_name, args=args),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_assign_entry_opens_empty_board(self):
+        response = self.client.get(reverse('qc-project-list'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['project_ids'], [])
+        self.assertEqual(response.context['batch_list'], [])
+
+    def test_board_lists_samples_from_each_selected_project(self):
+        response = self.client.get(
+            reverse('qc-batch-board'),
+            {'project_ids': [self.project.pk, self.other_project.pk]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.dna_sample.sample_name)
+        self.assertContains(response, self.other_sample.sample_name)
+        self.assertContains(response, self.project.project_name)
+        self.assertContains(response, self.other_project.project_name)
+
+    def test_board_offers_project_filter_search_all_and_batch_search(self):
+        response = self.client.get(reverse('qc-batch-board'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="poolProjectToggle"')
+        self.assertContains(response, 'id="poolProjectSearch"')
+        self.assertContains(response, 'type="checkbox"')
+        self.assertContains(response, 'id="searchAllProjects"')
+        self.assertContains(response, 'id="batchSearch"')
+
+    def test_board_preselects_batch_and_its_sample_projects(self):
+        batch = self.make_batch()
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+        BatchSample.objects.create(batch=batch, sample=self.other_sample)
+
+        response = self.client.get(
+            reverse('qc-batch-board'),
+            {'batch_ids': batch.pk},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {project.pk for project in response.context['projects']},
+            {self.project.pk, self.other_project.pk},
+        )
+        self.assertEqual(
+            [row['batch'].pk for row in response.context['batch_list']],
+            [batch.pk],
+        )
+        self.assertRegex(
+            response.content.decode(),
+            rf'value="{self.other_project.pk}"\s+checked',
+        )
+        self.assertEqual(
+            set(response.context['batch_list'][0]['sample_ids']),
+            {self.dna_sample.pk, self.other_sample.pk},
+        )
+
+    def test_batch_sample_order_follows_membership_addition_order(self):
+        batch = self.make_batch()
+        BatchSample.objects.create(batch=batch, sample=self.other_sample)
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+        BatchSample.objects.create(batch=batch, sample=self.rna_sample)
+
+        response = self.client.get(
+            reverse('qc-batch-board'),
+            {'batch_ids': batch.pk},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context['batch_list'][0]['sample_ids'],
+            [self.other_sample.pk, self.dna_sample.pk, self.rna_sample.pk],
+        )
+
+    def test_project_sample_lookup_returns_only_unassigned_selected_project_samples(self):
+        response = self.client.get(
+            reverse('qc-board-samples'),
+            {'project_ids': [self.project.pk]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {sample['id'] for sample in response.json()['samples']},
+            {self.dna_sample.pk, self.rna_sample.pk},
+        )
+
+    def test_search_all_projects_finds_unassigned_samples_outside_project_filter(self):
+        Sample.objects.create(
+            specimen=self.specimen,
+            project=self.other_project,
+            sample_type=Sample.RNA,
+        )
+        batch = self.make_batch()
+        BatchSample.objects.create(batch=batch, sample=self.other_sample)
+
+        response = self.client.get(
+            reverse('qc-board-samples'),
+            {
+                'project_ids': [self.project.pk],
+                'search_all': 'true',
+                'q': self.other_project.project_name,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()['samples']), 1)
+        self.assertEqual(
+            response.json()['samples'][0]['projectId'],
+            self.other_project.pk,
+        )
+
+    def test_batch_search_finds_batches_independent_of_selected_projects(self):
+        batch = self.make_batch(batch_name='Searchable-Run')
+        batch.projects.set([self.other_project])
+
+        response = self.client.get(
+            reverse('qc-batch-search'),
+            {'q': 'Searchable'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [row['id'] for row in response.json()['batches']],
+            [batch.pk],
+        )
+
+    def test_batch_search_without_query_returns_twenty_most_recent_batches(self):
+        batches = [
+            self.make_batch(
+                batch_name=f'Recent-{day}',
+                date_batched=f'2026-01-{day:02d}',
+            )
+            for day in range(1, 22)
+        ]
+
+        response = self.client.get(reverse('qc-batch-search'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [batch['id'] for batch in response.json()['batches']],
+            [batch.pk for batch in reversed(batches[1:])],
+        )
+
+    def test_batch_detail_edit_assignments_link_includes_batch_id(self):
+        batch = self.make_batch()
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+
+        response = self.client.get(reverse('qc-batch-detail', args=[batch.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            f'{reverse("qc-batch-board")}?batch_ids={batch.pk}',
+        )
+
+    def test_diff_requires_a_custom_name_for_new_multi_project_batch(self):
+        response = self.post_json('qc-diff-preview', {
+            'projectIds': [self.project.pk, self.other_project.pk],
+            'batches': [{
+                'id': None,
+                'date': '2026-01-01',
+                'sampleIds': [self.dna_sample.pk, self.other_sample.pk],
+                'name': '',
+            }],
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('multiple projects', response.json()['error'])
+
+    def test_save_creates_multi_project_batch_with_custom_name_and_suffix(self):
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk, self.other_project.pk],
+            'batches': [{
+                'id': None,
+                'date': '2026-01-01',
+                'sampleIds': [self.dna_sample.pk, self.other_sample.pk],
+                'name': 'Combined Run',
+            }],
+            'notes': '',
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        batch = SampleQCBatch.objects.get()
+        self.assertTrue(batch.batch_name.startswith('Combined Run-SampleQC-'))
+        self.assertEqual(
+            set(batch.projects.values_list('pk', flat=True)),
+            {self.project.pk, self.other_project.pk},
+        )
+        self.assertEqual(batch.sample_count, 2)
+
+    def test_search_all_save_derives_batch_and_audit_projects_from_placed_samples(self):
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk],
+            'searchAll': True,
+            'batches': [{
+                'id': None,
+                'date': '2026-01-01',
+                'sampleIds': [self.dna_sample.pk, self.other_sample.pk],
+                'name': 'Cross Project',
+            }],
+            'notes': '',
+        })
+
+        self.assertEqual(response.status_code, 200, response.content)
+        batch = SampleQCBatch.objects.get()
+        self.assertEqual(
+            set(batch.projects.values_list('pk', flat=True)),
+            {self.project.pk, self.other_project.pk},
+        )
+        audit_log = BatchAuditLog.objects.get(action=BatchAuditLog.ACTION_SAVE)
+        self.assertEqual(
+            set(audit_log.projects.values_list('pk', flat=True)),
+            {self.project.pk, self.other_project.pk},
+        )
+
+    def test_save_uses_project_ids_from_query_when_payload_has_none(self):
+        response = self.client.post(
+            f"{reverse('qc-save-board')}?project_ids={self.project.pk}",
+            data=json.dumps({
+                'batches': [{
+                    'id': None,
+                    'date': '2026-01-01',
+                    'sampleIds': [self.dna_sample.pk],
+                    'name': '',
+                }],
+                'notes': '',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        batch = SampleQCBatch.objects.get()
+        self.assertTrue(batch.batch_name.startswith('ACME2024-SampleQC-'))
+
+    def test_batch_with_samples_from_one_of_multiple_selected_projects_uses_project_name(self):
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk, self.other_project.pk],
+            'batches': [{
+                'id': None,
+                'date': '2026-01-01',
+                'sampleIds': [self.dna_sample.pk],
+                'name': '',
+            }],
+            'notes': '',
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        batch = SampleQCBatch.objects.get()
+        self.assertTrue(batch.batch_name.startswith('ACME2024-SampleQC-'))
+        self.assertEqual(
+            list(batch.projects.values_list('pk', flat=True)),
+            [self.project.pk],
+        )
+
+    def test_editing_selected_batch_can_reconcile_all_project_members(self):
+        batch = self.make_batch(batch_name='Combined-SampleQC-0001')
+        batch.projects.add(self.other_project)
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+        BatchSample.objects.create(batch=batch, sample=self.other_sample)
+
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk],
+            'batches': [{
+                'id': batch.pk,
+                'date': '2026-01-01',
+                'sampleIds': [self.other_sample.pk],
+            }],
+            'notes': '',
+        })
+
+        self.assertEqual(response.status_code, 200, response.content)
+        batch.refresh_from_db()
+        self.assertFalse(BatchSample.objects.filter(batch=batch, sample=self.dna_sample).exists())
+        self.assertTrue(BatchSample.objects.filter(batch=batch, sample=self.other_sample).exists())
+        self.assertEqual(
+            list(batch.projects.values_list('pk', flat=True)),
+            [self.other_project.pk],
+        )
+
+    def test_deselecting_batch_from_board_does_not_change_it(self):
+        batch = self.make_batch(batch_name='Combined-SampleQC-0001')
+        batch.projects.add(self.other_project)
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+        BatchSample.objects.create(batch=batch, sample=self.other_sample)
+
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk],
+            'selectedBatchIds': [],
+            'batches': [],
+            'notes': '',
+        })
+
+        self.assertEqual(response.status_code, 200, response.content)
+        batch.refresh_from_db()
+        self.assertEqual(batch.sample_count, 2)
+        self.assertEqual(
+            set(batch.projects.values_list('pk', flat=True)),
+            {self.project.pk, self.other_project.pk},
+        )
+
+    def test_saving_existing_batch_with_multiple_selected_projects(self):
+        batch = self.make_batch(batch_name='Combined-SampleQC-0001')
+        batch.projects.add(self.other_project)
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+        BatchSample.objects.create(batch=batch, sample=self.other_sample)
+
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk, self.other_project.pk],
+            'batches': [{
+                'id': batch.pk,
+                'date': '2026-01-01',
+                'sampleIds': [self.dna_sample.pk, self.other_sample.pk],
+            }],
+            'notes': '',
+        })
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(batch.batch_samples.count(), 2)
+
+    def test_save_allows_selected_batch_with_members_from_other_projects(self):
+        batch = SampleQCBatch.objects.create(
+            date_batched='2026-01-01',
+            created_by=self.user,
+            batch_name='Other-SampleQC-0001',
+        )
+        batch.projects.add(self.other_project)
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk],
+            'selectedBatchIds': [batch.pk],
+            'batches': [{
+                'id': batch.pk,
+                'date': '2026-01-01',
+                'sampleIds': [self.dna_sample.pk],
+            }],
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(
+            BatchSample.objects.filter(batch=batch, sample=self.dna_sample).exists()
+        )
+        batch.refresh_from_db()
+        self.assertEqual(
+            list(batch.projects.values_list('pk', flat=True)),
+            [self.project.pk],
+        )
+
+    def test_explicit_delete_removes_selected_batch_and_memberships(self):
+        batch = self.make_batch()
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk],
+            'selectedBatchIds': [batch.pk],
+            'deleteBatchIds': [batch.pk],
+            'batches': [],
+        })
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(SampleQCBatch.objects.filter(pk=batch.pk).exists())
+        self.assertFalse(BatchSample.objects.filter(batch=batch).exists())
+
+    def test_explicit_delete_rejects_batch_with_completed_qc(self):
+        batch = self.make_batch()
+        BatchSample.objects.create(batch=batch, sample=self.dna_sample)
+        qc = SampleQC(
+            sample=self.dna_sample,
+            batch=batch,
+            edited_by=self.user,
+        )
+        qc.save(skip_validation=True)
+        SampleQC.objects.filter(pk=qc.pk).update(qc_status=SampleQC.PASS)
+
+        response = self.post_json('qc-save-board', {
+            'projectIds': [self.project.pk],
+            'selectedBatchIds': [batch.pk],
+            'deleteBatchIds': [batch.pk],
+            'batches': [],
+        })
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(SampleQCBatch.objects.filter(pk=batch.pk).exists())
 
 
 class SampleQCValidationTests(QCTestBase):
@@ -161,17 +570,13 @@ class SampleQCValidationTests(QCTestBase):
         qc.clean()  # should not raise
 
     def _make_batch(self):
-        return SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
-        )
+        return self.make_batch()
 
 
 class SampleQCStatusCalculationTests(QCTestBase):
     def setUp(self):
         super().setUp()
-        self.batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
-        )
+        self.batch = self.make_batch()
 
     # ---- DNA branch ----
 
@@ -262,9 +667,21 @@ class SampleQCStatusCalculationTests(QCTestBase):
 class SampleQCSaveBehaviorTests(QCTestBase):
     def setUp(self):
         super().setUp()
-        self.batch = SampleQCBatch.objects.create(
-            date_batched="2026-01-01", project=self.project, created_by=self.user
+        self.batch = self.make_batch()
+        self.client.force_login(self.user)
+
+    def test_sample_qc_detail_loads_with_multi_project_batch_relation(self):
+        qc = SampleQC(
+            sample=self.rna_sample,
+            batch=self.batch,
+            edited_by=self.user,
+            qc_status=SampleQC.PENDING,
         )
+        qc.save(skip_validation=True)
+
+        response = self.client.get(reverse('qc-detail', args=[qc.pk]))
+
+        self.assertEqual(response.status_code, 200)
 
     def test_save_runs_full_clean_and_sets_status(self):
         qc = SampleQC(

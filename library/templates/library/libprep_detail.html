@@ -28,7 +28,7 @@
     </h1>
     <p class="page-subtitle">
       {{ batch.workflowType.workflowType }}
-      {% if batch.project %} · {{ batch.project.project_name }}{% endif %}
+      {% for project in batch.projects.all %} · {{ project.project_name }}{% endfor %}
       {% if batch.datePrepped %} · {{ batch.datePrepped|date:"M j, Y" }}{% endif %}
     </p>
   </div>
@@ -282,8 +282,8 @@
   </div>
 
   <div class="card">
-    <div class="table-responsive">
-      <table class="table table-lims" id="libprepTable">
+    <div class="table-responsive overflow-auto" style="max-height: 400px;">
+      <table class="table table-lims text-nowrap table-sticky-header" id="libprepTable">
         <thead>
           <tr id="libprepTableHeadRow">
             <!-- populated via JS: buildLibprepTableHead(), columns depend on the workflow -->

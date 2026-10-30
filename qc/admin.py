@@ -115,6 +115,7 @@ class SampleQCBatchAdmin(admin.ModelAdmin):
     search_fields = ['batch_name', 'created_by']
     ordering = ['-date_batched']
     inlines = [BatchSampleInline, SampleQCInline]
+    filter_horizontal = ("projects",)
 
     actions = ['move_samples_to_location']
     
@@ -256,7 +257,7 @@ class BatchAuditLogAdmin(admin.ModelAdmin):
     list_display = (
         "id",
         "action",
-        "project",
+        "project_names",
         "batch",
         "performed_by",
         "timestamp",
@@ -264,20 +265,20 @@ class BatchAuditLogAdmin(admin.ModelAdmin):
 
     list_filter = (
         "action",
-        "project",
+        "projects",
         "performed_by",
         "timestamp",
     )
 
     search_fields = (
-        "project__name",
+        "projects__project_name",
         "batch__batch_name",
         "performed_by__username",
         "notes",
     )
 
     readonly_fields = (
-        "project",
+        "projects",
         "batch",
         "action",
         "performed_by",
@@ -294,7 +295,7 @@ class BatchAuditLogAdmin(admin.ModelAdmin):
         ("Main", {
             "fields": (
                 "action",
-                "project",
+                "projects",
                 "batch",
                 "performed_by",
                 "timestamp",
@@ -307,6 +308,10 @@ class BatchAuditLogAdmin(admin.ModelAdmin):
             )
         }),
     )
+
+    @admin.display(description="Projects")
+    def project_names(self, obj):
+        return ", ".join(obj.projects.order_by("project_name").values_list("project_name", flat=True))
 
 @admin.register(QCGatePreset)
 class QCGatePresetAdmin(admin.ModelAdmin):

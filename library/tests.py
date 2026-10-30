@@ -1,10 +1,16 @@
 
+import json
 from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
 
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.urls import reverse
+from django.contrib.auth import get_user_model
 
+from samples.models import Client, Case, Project, Sample, Specimen, SpecimenType
+from qc.models import SampleQC, SampleQCBatch
 from .models import (
     QCMethod,
     QCStatus,
@@ -152,6 +158,29 @@ class LibraryPrepBatchModelTests(TestCase):
     def setUp(self):
         self.wf = WorkflowType.objects.create(workflowType="RNA PolyA")
 
+    def test_batch_name_uses_single_project_name(self):
+        self.assertEqual(
+            LibraryPrepBatch.build_batch_name(["ACME2024"], "000F"),
+            "ACME2024-Library-000F",
+        )
+
+    def test_multi_project_batch_name_requires_custom_name(self):
+        with self.assertRaises(ValidationError):
+            LibraryPrepBatch.build_batch_name(
+                ["ACME2024", "OtherProject"],
+                "000F",
+            )
+
+    def test_multi_project_batch_name_uses_custom_name_and_suffix(self):
+        self.assertEqual(
+            LibraryPrepBatch.build_batch_name(
+                ["ACME2024", "OtherProject"],
+                "000F",
+                user_provided_name="CombinedRun",
+            ),
+            "CombinedRun-Library-000F",
+        )
+
     def test_str_uses_batch_name_when_set(self):
         batch = LibraryPrepBatch.objects.create(
             workflowType=self.wf, datePrepped="2026-01-01", batch_name="ACME2024-Library-0001"
@@ -187,6 +216,152 @@ class LibraryPrepBatchModelTests(TestCase):
         mock_manager.filter.return_value.count.side_effect = [8, 2]
         with patch.object(LibraryPrepBatch, "samples", mock_manager):
             self.assertEqual(batch.total_reaction_count, 10)
+
+
+class LibraryPrepBuilderViewTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='library-tech',
+            password='test-password',
+        )
+        self.client_obj = Client.objects.create(
+            client_name='Acme Labs',
+            organisation_name='Acme Corp',
+        )
+        self.case = Case.objects.create(client=self.client_obj, case_name='Case A')
+        self.specimen_type = SpecimenType.objects.create(specimen_type='Blood')
+        self.specimen = Specimen.objects.create(
+            case=self.case,
+            specimen_type=self.specimen_type,
+        )
+        self.project = Project.objects.create(
+            client=self.client_obj,
+            project_name='Project A',
+            sequencing_type='RNA-Seq',
+        )
+        self.other_project = Project.objects.create(
+            client=self.client_obj,
+            project_name='Project B',
+            sequencing_type='RNA-Seq',
+        )
+        self.sample = Sample.objects.create(
+            specimen=self.specimen,
+            project=self.project,
+            sample_type=Sample.RNA,
+        )
+        self.other_sample = Sample.objects.create(
+            specimen=self.specimen,
+            project=self.other_project,
+            sample_type=Sample.RNA,
+        )
+        self.qc_batch = SampleQCBatch.objects.create(
+            date_batched='2026-01-01',
+            created_by=self.user,
+            batch_name='QC-Batch-0001',
+        )
+        self.qc_batch.projects.add(self.project, self.other_project)
+        self.sample_qcs = []
+        for sample in (self.sample, self.other_sample):
+            qc = SampleQC(
+                sample=sample,
+                batch=self.qc_batch,
+                edited_by=self.user,
+                qc_status=SampleQC.PASS,
+            )
+            qc.save(skip_validation=True)
+            self.sample_qcs.append(qc)
+        self.client.force_login(self.user)
+
+    def test_new_batch_opens_builder_with_project_dropdown(self):
+        response = self.client.get(reverse('libprep-new-batch'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="projectPickerToggle"')
+        self.assertContains(response, 'id="projectSearch"')
+        self.assertContains(response, 'id="batchNameGroup"')
+        self.assertEqual(response.context['project_sample_groups'], [])
+
+    def test_library_prep_list_links_new_batch_directly_to_builder(self):
+        response = self.client.get(reverse('libprep-list'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'href="{reverse("libprep-new-batch")}"')
+
+    def test_project_sample_lookup_returns_grouped_samples(self):
+        response = self.client.get(
+            reverse('libprep-project-samples'),
+            {'project_ids': [self.project.pk, self.other_project.pk]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['ok'])
+        self.assertIn(self.project.project_name, response.json()['html'])
+        self.assertIn(self.other_project.project_name, response.json()['html'])
+        self.assertIn(self.sample.sample_name, response.json()['html'])
+        self.assertIn(self.other_sample.sample_name, response.json()['html'])
+
+    def test_builder_preselects_projects_from_query(self):
+        response = self.client.get(
+            reverse('libprep-new-batch'),
+            {'project_ids': [self.project.pk]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertRegex(
+            response.content.decode(),
+            rf'value="{self.project.pk}"[^>]*checked',
+        )
+
+    def test_builder_lists_samples_grouped_by_selected_project(self):
+        response = self.client.get(
+            reverse('libprep-new-batch'),
+            {'project_ids': [self.project.pk, self.other_project.pk]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.project.project_name)
+        self.assertContains(response, self.other_project.project_name)
+        self.assertContains(response, self.sample.sample_name)
+        self.assertContains(response, self.other_sample.sample_name)
+        groups = response.context['project_sample_groups']
+        self.assertEqual(
+            [group['project'].pk for group in groups],
+            [self.project.pk, self.other_project.pk],
+        )
+        self.assertEqual(
+            [
+                qc.sample_id
+                for status in ('qc_pass', 'qc_caution', 'qc_fail', 'qc_pending', 'qc_already_used')
+                for qc in groups[0][status]
+            ],
+            [self.sample.pk],
+        )
+        self.assertEqual(
+            [
+                qc.sample_id
+                for status in ('qc_pass', 'qc_caution', 'qc_fail', 'qc_pending', 'qc_already_used')
+                for qc in groups[1][status]
+            ],
+            [self.other_sample.pk],
+        )
+
+    def test_batch_preflight_rejects_samples_outside_selected_projects(self):
+        workflow = WorkflowType.objects.create(
+            workflowType='RNA without controls',
+            sample_type=Sample.RNA,
+            uses_controls=False,
+        )
+        response = self.client.post(
+            reverse('libprep-check-batch'),
+            {
+                'workflow_type_id': workflow.pk,
+                'placements': json.dumps({
+                    'A01': {
+                        'qcId': self.sample_qcs[1].pk,
+                        'isControl': False,
+                    },
+                }),
+                'project_ids': [self.project.pk],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()['ok'])
+        self.assertIn('could not be found', response.json()['errors'][0])
 
 
 class LibraryPrepBatchAuditLogModelTests(TestCase):

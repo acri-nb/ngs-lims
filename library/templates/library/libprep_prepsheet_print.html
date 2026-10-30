@@ -233,7 +233,7 @@
     </div>
     <div class="sheet-meta">
         <div><strong>{{ batch.batch_name|default:batch.plate.plate_name }}</strong></div>
-        {% if batch.project %}<div>{{ batch.project.project_name }} · {{ batch.project.client.client_name }}</div>{% endif %}
+        {% for project in batch.projects.all %}<div>{{ project.project_name }} · {{ project.client.client_name }}</div>{% endfor %}
         <div>Date Prepped: {{ batch.datePrepped|date:"F j, Y" }}</div>
         <div>Printed: {{ printed_at|date:"F j, Y, g:i A" }}</div>
     </div>

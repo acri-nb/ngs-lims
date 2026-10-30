@@ -269,6 +269,12 @@
             padding: 0.55rem 0.8rem;
             vertical-align: middle;
         }
+        
+        .table-sticky-header th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+        }
 
         /* ── SAMPLE ID MONO ── */
         .sample-id {
@@ -303,7 +309,7 @@
         .btn-accent {
             background: var(--accent);
             color: #fff;
-            border: none;
+            border: var(--accent);
             font-size: 0.85rem;
             padding: 0.45rem 1rem;
             border-radius: 6px;
@@ -345,6 +351,11 @@
         .field-error {
             font-size: 0.78rem; color: var(--danger); margin-top: 4px;
             display: flex; align-items: center; gap: 4px;
+        }
+
+        .required-asterisk {
+            color: var(--danger);
+            font-weight: 700;
         }
 
         /* ── SEARCH / FILTER BAR ── */
@@ -391,12 +402,35 @@
         .table-lims tbody tr:last-child td {
             border-bottom: none;
         }
-
-        .card .table-responsive:last-child {
-            
-            overflow: hidden;
-        }
         
+        /* ── CUSTOM SCROLLBAR STYLING ── */
+        /* Modern Standard (Firefox) */
+        * {
+        scrollbar-width: thin;
+        scrollbar-color: #adb5bd #f8f9fa; /* thumb color | track color */
+        }
+
+        /* WebKit Browsers (Chrome, Safari, Edge) */
+        ::-webkit-scrollbar {
+        width: 8px;   /* Width of vertical scrollbar */
+        height: 8px;  /* Height of horizontal scrollbar */
+        }
+
+        ::-webkit-scrollbar-track {
+        background: #f8f9fa; /* Matches Bootstrap $gray-100 */
+        border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb {
+        background: #adb5bd; /* Matches Bootstrap $gray-500 */
+        border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+        background: #6c757d; /* Matches Bootstrap $gray-600 on hover */
+        }
+
+
     </style>
     {% block extra_css %}{% endblock %}
 </head>
@@ -560,7 +594,7 @@ document.addEventListener('submit', function(e) {
 
         btn.disabled = true;
         btn.dataset.original = btn.innerHTML;
-        btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i> Saving…';
+        btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>';
     }, 10);
 });
 </script>

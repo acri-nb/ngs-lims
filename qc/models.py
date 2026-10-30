@@ -14,8 +14,9 @@ class SampleQCBatch(models.Model):
     """
     Represents a QC run 
  
-    Batch name format: ProjectName-BATCH-4HexID
-    Example: CancerTEST-BATCH-1A4C
+    Batch name format: NamePrefix-SampleQC-4HexID.
+    Single-project batches use the project name as the prefix; batches
+    spanning multiple projects use a user-provided prefix.
  
     The hex ID is the batch's auto-incremented primary key
     zero-padded to 4 uppercase hex digits.
@@ -27,12 +28,10 @@ class SampleQCBatch(models.Model):
     batch_name = models.CharField(max_length=255, unique=True, blank=True)
     date_batched = models.DateField()
     
-    project = models.ForeignKey(
+    projects = models.ManyToManyField(
         Project,
-        on_delete=models.PROTECT,
-        related_name="qc_batches",
-        null=True,
         blank=True,
+        related_name="qc_batch_groups",
     )
 
     batch_type = models.CharField(
@@ -140,14 +139,29 @@ class SampleQCBatch(models.Model):
         verbose_name=_("DNA: Nanodrop 260/230 Caution Minimum"),
     )
 
-    def _generate_batch_name(self, project_name: str) -> str:
+    def _generate_batch_name(self) -> str:
         hex_id = format(self.id, '04X')   # ← self.id not self.batch_id
-        return f"{project_name}-SampleQC-{hex_id}"
+        return f"SampleQC-{hex_id}"
+
+    def generate_batch_name(self, project_names, user_provided_name='') -> str:
+        if len(project_names) == 1:
+            name_prefix = project_names[0]
+        elif len(project_names) > 1:
+            name_prefix = user_provided_name.strip()
+            if not name_prefix:
+                raise ValidationError("Enter a batch name for batches containing multiple projects.")
+        else:
+            raise ValidationError("A batch must include at least one project.")
+
+        if not self.pk:
+            raise ValueError("Save the batch before generating its name.")
+
+        return f"{name_prefix}-SampleQC-{format(self.pk, '04X')}"
 
     def save(self, *args, **kwargs):
         if not self.batch_name:
             super().save(*args, **kwargs)
-            self.batch_name = self._generate_batch_name(self.project.project_name)
+            self.batch_name = self._generate_batch_name()
             super().save(update_fields=['batch_name'])
         else:
             super().save(*args, **kwargs)
@@ -206,7 +220,7 @@ class BatchAuditLog(models.Model):
         (ACTION_DELETE, 'Batch deleted'),
     ]
 
-    project    = models.ForeignKey(Project,        on_delete=models.PROTECT, related_name='batch_audit_logs')
+    projects   = models.ManyToManyField(Project,    blank=True, related_name='qc_audit_entries')
     batch      = models.ForeignKey(SampleQCBatch,  on_delete=models.SET_NULL, null=True, blank=True, related_name='audit_logs')
     action     = models.CharField(max_length=20,   choices=ACTION_CHOICES)
     performed_by = models.ForeignKey(User,         on_delete=models.PROTECT, related_name='batch_audit_logs')
@@ -222,7 +236,11 @@ class BatchAuditLog(models.Model):
         ordering = ['-timestamp']
 
     def __str__(self):
-        return f"{self.get_action_display()} — {self.project} — {self.performed_by} @ {self.timestamp:%Y-%m-%d %H:%M}"
+        project_names = ', '.join(
+            self.projects.order_by('project_name').values_list('project_name', flat=True)
+        )
+        project_scope = project_names or 'No project'
+        return f"{self.get_action_display()} — {project_scope} — {self.performed_by} @ {self.timestamp:%Y-%m-%d %H:%M}"
 
 
  

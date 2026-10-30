@@ -1,0 +1,108 @@
+{% for group in project_sample_groups %}
+<div class="nb-project-sample-group">
+  <div class="nb-project-sample-heading">{{ group.project.project_name }}</div>
+
+  <div class="nb-section-header">
+    <span class="nb-dot nb-dot-pass"></span>Pass
+    <span class="nb-section-count">{{ group.qc_pass|length }}</span>
+  </div>
+  <div class="nb-sample-list nb-droppable-list"
+       ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
+    {% for qc in group.qc_pass %}
+    <div class="nb-sample-card" draggable="true" data-qc-id="{{ qc.pk }}"
+         data-sample-name="{{ qc.sample.sample_name }}" data-conc="{{ qc.sample.concentration|default:'' }}"
+         data-project-id="{{ qc.sample.project_id }}" data-project-name="{{ qc.sample.project.project_name }}"
+         data-status="pass" data-is-control="false" id="card-{{ qc.pk }}" ondragstart="onDragStart(event)">
+      <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
+      <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}{{ qc.sample.sample_type }}</div>
+      <span class="nb-sc-badge nb-sc-pass">Pass</span>
+    </div>
+    {% empty %}<div class="nb-section-empty">No new passing samples</div>{% endfor %}
+  </div>
+
+  <div class="nb-section-header">
+    <span class="nb-dot nb-dot-caution"></span>Caution
+    <span class="nb-section-count">{{ group.qc_caution|length }}</span>
+  </div>
+  <div class="nb-sample-list nb-droppable-list"
+       ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
+    {% for qc in group.qc_caution %}
+    <div class="nb-sample-card nb-card-caution" draggable="true" data-qc-id="{{ qc.pk }}"
+         data-sample-name="{{ qc.sample.sample_name }}" data-conc="{{ qc.sample.concentration|default:'' }}"
+         data-project-id="{{ qc.sample.project_id }}" data-project-name="{{ qc.sample.project.project_name }}"
+         data-status="caution" data-is-control="false" id="card-{{ qc.pk }}" ondragstart="onDragStart(event)">
+      <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
+      <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}{{ qc.sample.sample_type }}</div>
+      <span class="nb-sc-badge nb-sc-caution">Caution</span>
+    </div>
+    {% empty %}<div class="nb-section-empty">No new caution samples</div>{% endfor %}
+  </div>
+
+  <details class="nb-fail-details">
+    <summary class="nb-section-header nb-section-header-btn">
+      <span class="nb-dot nb-dot-fail"></span>Fail
+      <span class="nb-section-count">{{ group.qc_fail|length }}</span>
+      <i class="fas fa-chevron-down nb-chevron"></i>
+    </summary>
+    <div class="nb-sample-list nb-droppable-list"
+         ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
+      {% for qc in group.qc_fail %}
+      <div class="nb-sample-card nb-card-fail" draggable="true" data-qc-id="{{ qc.pk }}"
+           data-sample-name="{{ qc.sample.sample_name }}" data-project-id="{{ qc.sample.project_id }}"
+           data-project-name="{{ qc.sample.project.project_name }}" data-status="fail"
+           data-is-control="false" id="card-{{ qc.pk }}" ondragstart="onDragStart(event)">
+        <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
+        <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL{% endif %}</div>
+        <span class="nb-sc-badge nb-sc-fail">Fail</span>
+      </div>
+      {% empty %}<div class="nb-section-empty">No failed samples</div>{% endfor %}
+    </div>
+  </details>
+
+  <details class="nb-fail-details">
+    <summary class="nb-section-header nb-section-header-btn">
+      <span class="nb-dot nb-dot-used"></span>Already Prepped
+      <span class="nb-section-count">{{ group.qc_already_used|length }}</span>
+      <i class="fas fa-chevron-down nb-chevron"></i>
+    </summary>
+    <div class="nb-sample-list nb-droppable-list"
+         ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
+      {% for qc in group.qc_already_used %}
+      <div class="nb-sample-card nb-card-used" draggable="true" data-qc-id="{{ qc.pk }}"
+           data-sample-name="{{ qc.sample.sample_name }}" data-conc="{{ qc.sample.concentration|default:'' }}"
+           data-project-id="{{ qc.sample.project_id }}" data-project-name="{{ qc.sample.project.project_name }}"
+           data-status="{{ qc.qc_status|lower }}" data-is-control="false"
+           id="card-{{ qc.pk }}" ondragstart="onDragStart(event)">
+        <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
+        <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}{{ qc.sample.sample_type }}</div>
+        <span class="nb-sc-badge nb-sc-{{ qc.qc_status|lower }}">{{ qc.status_label }}</span>
+      </div>
+      {% empty %}<div class="nb-section-empty">No samples already prepped</div>{% endfor %}
+    </div>
+  </details>
+
+  <details class="nb-fail-details">
+    <summary class="nb-section-header nb-section-header-btn">
+      <span class="nb-dot nb-dot-pending"></span>Pending / No QC
+      <span class="nb-section-count">{{ group.qc_pending|length }}</span>
+      <i class="fas fa-chevron-down nb-chevron"></i>
+    </summary>
+    <div class="nb-sample-list nb-droppable-list"
+         ondragover="onListDragOver(event)" ondragleave="onListDragLeave(event)" ondrop="onListDrop(event)">
+      {% for qc in group.qc_pending %}
+      <div class="nb-sample-card nb-card-pending" draggable="true" data-qc-id="{{ qc.pk }}"
+           data-sample-name="{{ qc.sample.sample_name }}" data-conc="{{ qc.sample.concentration|default:'' }}"
+           data-project-id="{{ qc.sample.project_id }}" data-project-name="{{ qc.sample.project.project_name }}"
+           data-status="pending" data-is-control="false"
+           id="card-{{ qc.pk }}" ondragstart="onDragStart(event)">
+        <div class="nb-sc-name">{{ qc.sample.sample_name }}</div>
+        <div class="nb-sc-meta">{% if qc.sample.concentration %}{{ qc.sample.concentration|floatformat:2 }} ng/µL · {% endif %}Pending QC</div>
+        <span class="nb-sc-badge nb-sc-pending">Pending</span>
+      </div>
+      {% empty %}<div class="nb-section-empty">No pending samples</div>{% endfor %}
+    </div>
+  </details>
+</div>
+{% empty %}
+<div class="nb-section-empty">Select projects to load samples</div>
+{% endfor %}
