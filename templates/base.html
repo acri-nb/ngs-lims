@@ -194,7 +194,7 @@
             display: flex;
             align-items: center;
             gap: 0.5rem;
-            border-radius: 8px 8px 0 0 !important;
+            border-radius: 8px 8px 0 0;
         }
 
         .card-header i { color: var(--accent); }
@@ -327,6 +327,20 @@
         }
 
         .btn-outline-lims:hover { background: var(--surface-alt); color: var(--text); }
+
+        .btn-light-lims {
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--text);
+            font-size: 0.82rem;
+            padding: 0.4rem 0.85rem;
+            border-radius: 6px;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            cursor: pointer;
+        }
+        .btn-light-lims:hover { background: var(--surface-alt); }
 
         /* ── BREADCRUMB ── */
         .breadcrumb {
@@ -528,6 +542,9 @@
 
      <a href="{% url 'libprep-list' %}" class="sidebar-link {% if 'libprep' in request.resolver_match.url_name %}active{% endif %}">
         <i class="fas fa-book-open"></i>Library Prep
+    </a>
+    <a href="{% url 'dilution-sheet-list' %}" class="sidebar-link {% if 'dilution-sheet' in request.resolver_match.url_name %}active{% endif %}">
+        <i class="fas fa-vial"></i> Dilution Sheets
     </a>
 
     <span class="sidebar-section-label">Lab</span>

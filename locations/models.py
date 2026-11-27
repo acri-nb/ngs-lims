@@ -12,8 +12,8 @@ User = get_user_model()
 class WellType(models.TextChoices):
     SAMPLE      = "sample",      _("Sample")
     LIBRARY     = "library",     _("Library Prep")
+    DILUTION    = "dilution",    _("Dilution")
     SEQUENCING  = "sequencing",  _("Sequencing Batch")
-    CONTROL     = "control",     _("Control")
     EMPTY       = "empty",       _("Empty")
 
 class PlateFormat(models.TextChoices):
@@ -256,7 +256,9 @@ class Plate(models.Model):
         Location,
         on_delete=models.PROTECT,
         related_name="plates",
-        help_text="Denormalised for fast location queries (mirrors Rack→Location).",
+        null=True,
+        blank=True,
+        help_text="Storage location, mirrored from the rack when assigned. Blank until the plate is placed.",
     )
     rack = models.ForeignKey(
         Rack,
@@ -337,15 +339,14 @@ class PlateWell(models.Model):
     """
     A single well on a Plate. 
 
-    The well can reference a Sample, a LibPrepLibrary, or a SequencingBatch
-    (all nullable).  Only one should be set at a time, enforced by the
-    clean() method and a DB check constraint.
+    The sample FK points to the source sample where one exists. Related
+    workflow records describe prepared material and controls.
 
     well_type drives the frontend colour coding and filtering:
         'sample'     → raw sample aliquot
-        'library'    → completed library prep
+        'library'    → library prep material, including controls
+        'dilution'   → dilution material, including controls
         'sequencing' → sequencing batch / pool
-        'control'    → positive / negative control
         'empty'      → placeholder (drag-and-drop target)
 
     """
@@ -368,13 +369,13 @@ class PlateWell(models.Model):
 
     # --- Content FKs (only one should be non-null at a time) ---------------
 
-    # Link to the core Sample model (adjust app_label to match your project)
+    # Link to the source sample when the well's material has one.
     sample = models.ForeignKey(
-        "samples.Sample",           # <-- update app_label if needed
+        "samples.Sample",
         null=True, blank=True,
         on_delete=models.SET_NULL,
         related_name="plate_wells",
-        help_text="Set when this well holds a raw sample aliquot.",
+        help_text="Source sample associated with the material in this well, if any.",
     )
 
     # Placeholder FK for LibPrepLibrary uncomment once that model exists

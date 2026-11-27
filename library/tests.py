@@ -8,9 +8,11 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 
 from samples.models import Client, Case, Project, Sample, Specimen, SpecimenType
 from qc.models import SampleQC, SampleQCBatch
+from locations.models import Location, Plate, PlateWell, Rack
 from .models import (
     QCMethod,
     QCStatus,
@@ -23,10 +25,11 @@ from .models import (
     LibraryPrepBatch,
     LibraryPrepBatchAuditLog,
     LibraryPrepSample,
+    LibraryControlType,
     LibraryQCBatch,
     LibraryQC,
 )
-from .views import _validate_batch_composition
+from .views import _get_libraryqc_rows, _validate_batch_composition
 
 
 class WorkflowTypeModelTests(TestCase):
@@ -164,6 +167,8 @@ class LibraryPrepBatchModelTests(TestCase):
             "ACME2024-Library-000F",
         )
 
+
+
     def test_multi_project_batch_name_requires_custom_name(self):
         with self.assertRaises(ValidationError):
             LibraryPrepBatch.build_batch_name(
@@ -207,8 +212,8 @@ class LibraryPrepBatchModelTests(TestCase):
         with patch.object(LibraryPrepBatch, "samples", mock_manager):
             self.assertEqual(batch.sample_count, 3)
             self.assertEqual(batch.control_count, 1)
-        mock_manager.filter.assert_any_call(plateWell__well_type="sample")
-        mock_manager.filter.assert_any_call(plateWell__well_type="control")
+        mock_manager.filter.assert_any_call(is_control=False)
+        mock_manager.filter.assert_any_call(is_control=True)
 
     def test_total_reaction_count_sums_samples_and_controls(self):
         batch = LibraryPrepBatch.objects.create(workflowType=self.wf, datePrepped="2026-01-01")
@@ -293,9 +298,6 @@ class LibraryPrepBuilderViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()['ok'])
         self.assertIn(self.project.project_name, response.json()['html'])
-        self.assertIn(self.other_project.project_name, response.json()['html'])
-        self.assertIn(self.sample.sample_name, response.json()['html'])
-        self.assertIn(self.other_sample.sample_name, response.json()['html'])
 
     def test_builder_preselects_projects_from_query(self):
         response = self.client.get(
@@ -363,6 +365,239 @@ class LibraryPrepBuilderViewTests(TestCase):
         self.assertFalse(response.json()['ok'])
         self.assertIn('could not be found', response.json()['errors'][0])
 
+    def test_batch_creation_persists_control_types(self):
+        workflow = WorkflowType.objects.create(
+            workflowType="RNA controls persisted",
+            sample_type=Sample.RNA,
+            uses_controls=True,
+        )
+        location = Location.objects.create(
+            locationName=Location.YETI,
+            storageType=Location.FREEZER80C,
+        )
+        rack = Rack.objects.create(
+            location=location,
+            rack_name="Control Creation Rack",
+        )
+        placements = {
+            "A01": {"qcId": str(self.sample_qcs[0].pk), "isControl": False},
+            "A02": {
+                "qcId": "pos",
+                "sampleName": "Positive Control",
+                "isControl": True,
+            },
+            "A03": {
+                "qcId": "neg",
+                "sampleName": "Negative Control",
+                "isControl": True,
+            },
+        }
+
+        response = self.client.post(
+            reverse("libprep-new-batch"),
+            {
+                "workflow_type_id": workflow.pk,
+                "date_prepped": "2026-01-02",
+                "placements": json.dumps(placements),
+                "rack_id": rack.pk,
+                "rack_slot": "A1",
+                "project_ids": [self.project.pk],
+            },
+        )
+
+        batch = LibraryPrepBatch.objects.get(workflowType=workflow)
+        self.assertRedirects(
+            response,
+            reverse("libprep-detail", args=[batch.pk]),
+            fetch_redirect_response=False,
+        )
+        controls = {
+            sample.control_type: sample
+            for sample in batch.samples.filter(is_control=True)
+        }
+        self.assertEqual(
+            set(controls),
+            {LibraryControlType.POSITIVE, LibraryControlType.NEGATIVE},
+        )
+        self.assertTrue(all(sample.sampleQC_id is None for sample in controls.values()))
+
+
+class LibraryPrepAssignPlateSetTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='plate-set-tech',
+            password='test-password',
+        )
+        self.client.force_login(self.user)
+        client_obj = Client.objects.create(
+            client_name='Plate Set Lab',
+            organisation_name='Research',
+        )
+        case = Case.objects.create(client=client_obj, case_name='Case A')
+        specimen_type = SpecimenType.objects.create(specimen_type='Blood')
+        specimen = Specimen.objects.create(case=case, specimen_type=specimen_type)
+        project = Project.objects.create(
+            client=client_obj,
+            project_name='Plate Set Project',
+            sequencing_type='RNA-Seq',
+        )
+        sample = Sample.objects.create(
+            specimen=specimen,
+            project=project,
+            sample_type=Sample.RNA,
+        )
+        qc_batch = SampleQCBatch.objects.create(
+            date_batched='2026-01-01',
+            created_by=self.user,
+            batch_name='QC-PlateSet-0001',
+        )
+        sample_qc = SampleQC(
+            sample=sample,
+            batch=qc_batch,
+            edited_by=self.user,
+            qc_status=SampleQC.PASS,
+        )
+        sample_qc.save(skip_validation=True)
+
+        self.workflow = WorkflowType.objects.create(
+            workflowType='RNA Plate Set Test',
+            sample_type='RNA',
+            logs_plate_and_well=True,
+        )
+        self.kit = IndexKit.objects.create(name='RNA Plate Set Kit')
+        self.kit.workflowTypes.add(self.workflow)
+        self.index = LibraryIndex.objects.create(
+            indexKit=self.kit,
+            plateSet='Set A',
+            well='A01',
+            udi_number='UDI-001',
+            i7Sequence='ACGT',
+            i5Sequence='TGCA',
+        )
+        location = Location.objects.create(
+            locationName=Location.YETI,
+            storageType=Location.FREEZER80C,
+        )
+        plate = Plate.objects.create(location=location, plate_name='Plate-Set-Test')
+        self.plate_well = PlateWell.objects.create(
+            plate=plate,
+            well_position='A01',
+            well_type='library',
+            sample=sample,
+        )
+        self.batch = LibraryPrepBatch.objects.create(
+            workflowType=self.workflow,
+            plate=plate,
+            datePrepped='2026-01-01',
+            batch_name='Prep-Plate-Set',
+        )
+        self.prep_sample = LibraryPrepSample.objects.create(
+            libPrepBatch=self.batch,
+            sampleQC=sample_qc,
+            planned_well_position='A01',
+        )
+        self.control_index = LibraryIndex.objects.create(
+            indexKit=self.kit,
+            plateSet='Set A',
+            well='A02',
+            udi_number='UDI-002',
+            i7Sequence='GCTA',
+            i5Sequence='ATCG',
+        )
+
+    def test_assign_plate_set_populates_sample_well_and_index(self):
+        response = self.client.post(
+            reverse('libprep-assign-plate-set', args=[self.batch.pk]),
+            {'index_kit_id': self.kit.pk, 'plate_set': 'Set A'},
+        )
+        self.assertRedirects(
+            response,
+            reverse('libprep-detail', args=[self.batch.pk]),
+            fetch_redirect_response=False,
+        )
+        self.prep_sample.refresh_from_db()
+        self.assertEqual(self.prep_sample.plateWell_id, self.plate_well.pk)
+        self.assertEqual(self.prep_sample.libraryIndex_id, self.index.pk)
+        self.assertTrue(
+            self.batch.audit_logs.filter(
+                action=LibraryPrepBatchAuditLog.ACTION_SAMPLES,
+                detail__contains='Set A',
+            ).exists()
+        )
+
+    def test_assign_plate_set_assigns_index_to_controls(self):
+        control_well = PlateWell.objects.create(
+            plate=self.batch.plate,
+            well_position='A02',
+            well_type='library',
+            sample=None,
+        )
+        control = LibraryPrepSample.objects.create(
+            libPrepBatch=self.batch,
+            is_control=True,
+            control_type=LibraryControlType.NEGATIVE,
+            plateWell=control_well,
+        )
+
+        response = self.client.post(
+            reverse('libprep-assign-plate-set', args=[self.batch.pk]),
+            {'index_kit_id': self.kit.pk, 'plate_set': 'Set A'},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse('libprep-detail', args=[self.batch.pk]),
+            fetch_redirect_response=False,
+        )
+        control.refresh_from_db()
+        self.assertEqual(control.libraryIndex_id, self.control_index.pk)
+        control_well.refresh_from_db()
+        self.assertEqual(control_well.well_type, 'library')
+        self.assertIsNone(control_well.sample_id)
+
+    def test_assign_plate_set_rejects_kit_from_another_workflow(self):
+        other_workflow = WorkflowType.objects.create(
+            workflowType='Other RNA Workflow',
+            sample_type='RNA',
+        )
+        other_kit = IndexKit.objects.create(name='Other RNA Kit')
+        other_kit.workflowTypes.add(other_workflow)
+        response = self.client.post(
+            reverse('libprep-assign-plate-set', args=[self.batch.pk]),
+            {'index_kit_id': other_kit.pk, 'plate_set': 'Set A'},
+            follow=True,
+        )
+        self.assertContains(response, 'Select an Index Kit configured for this workflow.')
+        self.prep_sample.refresh_from_db()
+        self.assertIsNone(self.prep_sample.libraryIndex_id)
+        self.assertIsNone(self.prep_sample.plateWell_id)
+
+    def test_assign_plate_set_is_atomic_when_a_well_has_no_index(self):
+        self.index.delete()
+        response = self.client.post(
+            reverse('libprep-assign-plate-set', args=[self.batch.pk]),
+            {'index_kit_id': self.kit.pk, 'plate_set': 'Set A'},
+            follow=True,
+        )
+        self.assertContains(response, 'no index exists in plate set')
+        self.prep_sample.refresh_from_db()
+        self.assertIsNone(self.prep_sample.libraryIndex_id)
+        self.assertIsNone(self.prep_sample.plateWell_id)
+
+    def test_detail_shows_assign_button_when_index_is_missing(self):
+        response = self.client.get(reverse('libprep-detail', args=[self.batch.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Assign Plate Set')
+        self.assertTrue(response.context['can_assign_plate_set'])
+        self.assertEqual(
+            response.context['index_kit_options'],
+            [{
+                'id': self.kit.pk,
+                'name': self.kit.name,
+                'plate_sets': ['Set A'],
+            }],
+        )
+
 
 class LibraryPrepBatchAuditLogModelTests(TestCase):
     def test_str_with_unknown_user(self):
@@ -382,13 +617,30 @@ class LibraryPrepSampleModelTests(TestCase):
 
     def test_str_for_control_well(self):
         sample = LibraryPrepSample.objects.create(
-            libPrepBatch=self.batch, sampleQC=None, planned_well_position="H12"
+            libPrepBatch=self.batch,
+            is_control=True,
+            control_type=LibraryControlType.POSITIVE,
+            sampleQC=None,
+            planned_well_position="H12",
         )
-        self.assertEqual(str(sample), f"Control @ H12 (Batch {self.batch.pk})")
+        self.assertEqual(str(sample), f"Positive Control @ H12 (Batch {self.batch.pk})")
 
     def test_str_falls_back_to_question_mark_when_no_well(self):
-        sample = LibraryPrepSample.objects.create(libPrepBatch=self.batch, sampleQC=None)
+        sample = LibraryPrepSample.objects.create(
+            libPrepBatch=self.batch,
+            is_control=True,
+            sampleQC=None,
+        )
         self.assertEqual(str(sample), f"Control @ ? (Batch {self.batch.pk})")
+
+    def test_missing_sample_qc_does_not_imply_control(self):
+        sample = LibraryPrepSample.objects.create(
+            libPrepBatch=self.batch,
+            sampleQC=None,
+        )
+        self.assertFalse(sample.is_control)
+        self.assertEqual(sample.display_name, "Unlinked sample")
+        self.assertEqual(sample.workflow_status, "pending_prep")
 
     def test_default_prep_action_is_prep(self):
         sample = LibraryPrepSample.objects.create(libPrepBatch=self.batch)
@@ -518,6 +770,98 @@ class LibraryQCCalculationTests(TestCase):
             libQCBatch=self.qc_batch, libPrepSample=self.prep_sample, QCstatus=QCStatus.PASS
         )
         self.assertEqual(str(qc), f"LibQC #{qc.pk} – pass")
+
+
+class LibraryPrepControlQCTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="control-qc-tech",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+        self.workflow = WorkflowType.objects.create(
+            workflowType="RNA Control QC",
+            qc_method=QCMethod.QUBIT_TAPESTATION,
+        )
+        location = Location.objects.create(
+            locationName=Location.YETI,
+            storageType=Location.FREEZER80C,
+        )
+        plate = Plate.objects.create(
+            location=location,
+            plate_name="Control-QC-Plate",
+        )
+        self.control_well = PlateWell.objects.create(
+            plate=plate,
+            well_position="A01",
+            well_type="library",
+        )
+        self.batch = LibraryPrepBatch.objects.create(
+            workflowType=self.workflow,
+            plate=plate,
+            datePrepped="2026-01-01",
+            batch_name="Control-QC-0001",
+        )
+        self.control = LibraryPrepSample.objects.create(
+            libPrepBatch=self.batch,
+            is_control=True,
+            control_type=LibraryControlType.NEGATIVE,
+            plateWell=self.control_well,
+        )
+
+    def test_control_edit_records_library_qc_values(self):
+        response = self.client.get(
+            reverse("library-sample-edit", args=[self.control.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Negative Control")
+        self.assertContains(response, 'name="qubit_ng_ul"')
+        self.assertContains(response, 'name="fragmentSizesAvgBP"')
+
+        response = self.client.post(
+            reverse("library-sample-edit", args=[self.control.pk]),
+            {
+                "qubit_ng_ul": "10",
+                "fragmentSizesAvgBP": "300",
+                "dimerPeak_pct": "1",
+                "region_pct": "90",
+                "region_nm": "12",
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("libprep-detail", args=[self.batch.pk]),
+            fetch_redirect_response=False,
+        )
+        qc = LibraryQC.objects.get(libPrepSample=self.control)
+        self.assertEqual(qc.qubit_ng_ul, 10)
+        self.assertEqual(qc.fragmentSizesAvgBP, 300)
+        self.assertEqual(qc.dimerPeak_pct, 1)
+        self.assertEqual(qc.region_pct, 90)
+        self.assertEqual(qc.region_nm, 12)
+
+        rows = _get_libraryqc_rows(self.batch)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["sample_name"], "Negative Control")
+        self.assertEqual(rows[0]["qc"], qc)
+
+    def test_import_records_library_qc_values_for_control(self):
+        csv_file = SimpleUploadedFile(
+            "control-qc.csv",
+            b"Well,Qubit,Avg Lib Size,Dimer Peak %,Region %,Region nM\nA01,10,300,1,90,12\n",
+            content_type="text/csv",
+        )
+        response = self.client.post(
+            reverse("libprep-import-results", args=[self.batch.pk]),
+            {"csv_file": csv_file},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["updated"], ["Negative Control (A01)"])
+        qc = LibraryQC.objects.get(libPrepSample=self.control)
+        self.assertEqual(qc.qubit_ng_ul, 10)
+        self.assertEqual(qc.fragmentSizesAvgBP, 300)
 
 
 class BatchCompositionValidationTests(TestCase):

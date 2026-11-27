@@ -33,7 +33,7 @@
     gap: 0.4rem;
     cursor: pointer;
 }
-.btn-export:hover { background: var(--surface-alt); }
+.btn-export:hover, .btn-import:hover { background: var(--surface-alt); }
 .btn-import[disabled] {
     opacity: 0.55;
     cursor: not-allowed;

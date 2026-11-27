@@ -198,7 +198,6 @@ function buildLibprepTable() {
 
   wells.forEach(w => {
     const d = w.dataset;
-    const isControl = w.classList.contains('well-control');
     const sampleName = d.sampleName || 'Control';
 
     const tr = document.createElement('tr');
@@ -209,16 +208,6 @@ function buildLibprepTable() {
     const sampleCell = editUrl
       ? `<a href="${editUrl}" class="sample-link" style="font-weight:600;font-size:0.875rem;">${sampleName}</a>`
       : sampleName;
-
-    if (isControl) {
-      tr.innerHTML = `
-        <td><span class="sample-id">${d.pos}</span></td>
-        <td style="font-weight:600;font-size:0.875rem;">${sampleCell}</td>
-        <td colspan="${columns.length - 2}" class="text-muted">No prep calculation, control well.</td>
-      `;
-      tbody.appendChild(tr);
-      return;
-    }
 
     tr.innerHTML = columns.map(c => {
       const raw = c.get(d);
@@ -282,6 +271,59 @@ function exportLibprepCSV() {
 
 /* IMPORT RESULTS MODAL */
 let selectedImportFile = null;
+
+const assignPlateSetModal = document.getElementById('assignPlateSetModal');
+const assignIndexKit = document.getElementById('assignIndexKit');
+const assignPlateSet = document.getElementById('assignPlateSet');
+const assignPlateSetButton = document.getElementById('btnAssignPlateSet');
+const indexKitOptions = JSON.parse(
+  document.getElementById('index-kit-options')?.textContent || '[]'
+);
+
+function populateAssignPlateSets() {
+  const kit = indexKitOptions.find(option => String(option.id) === assignIndexKit.value);
+  assignPlateSet.replaceChildren(new Option(
+    kit ? 'Select a Plate Set' : 'Select a kit first',
+    ''
+  ));
+  if (!kit) {
+    assignPlateSet.disabled = true;
+    assignPlateSetButton.disabled = true;
+    return;
+  }
+
+  kit.plate_sets.forEach(plateSet => {
+    const isSinglePlate = plateSet === '';
+    assignPlateSet.add(new Option(
+      isSinglePlate ? 'Single plate' : plateSet,
+      isSinglePlate ? '__single_plate__' : plateSet
+    ));
+  });
+  assignPlateSet.disabled = kit.plate_sets.length === 0;
+  assignPlateSetButton.disabled = true;
+}
+
+function openAssignPlateSetModal() {
+  assignIndexKit.replaceChildren(new Option('Select an Index Kit', ''));
+  indexKitOptions.forEach(kit => assignIndexKit.add(new Option(kit.name, kit.id)));
+  if (indexKitOptions.length === 1) assignIndexKit.value = String(indexKitOptions[0].id);
+  populateAssignPlateSets();
+  assignPlateSetModal.classList.add('open');
+}
+
+function closeAssignPlateSetModal() {
+  assignPlateSetModal.classList.remove('open');
+}
+
+if (assignPlateSetModal) {
+  assignIndexKit.addEventListener('change', populateAssignPlateSets);
+  assignPlateSet.addEventListener('change', () => {
+    assignPlateSetButton.disabled = !assignPlateSet.value;
+  });
+  assignPlateSetModal.addEventListener('click', event => {
+    if (event.target === event.currentTarget) closeAssignPlateSetModal();
+  });
+}
 
 function openImportModal() {
   selectedImportFile = null;
@@ -607,4 +649,3 @@ async function saveQcGates() {
     btn.disabled = false;
   }
 }
-

@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}New Dilution Sheet | NGS-LIMS{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/base.css' %}">
+<link rel="stylesheet" href="{% static 'css/dilution_sheets.css' %}">
+{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'dilution-sheet-list' %}">Dilution Sheets</a></li>
+    <li class="breadcrumb-item active" aria-current="page">New Dilution Sheet</li>
+  </ol>
+</nav>
+
+<div class="page-header">
+  <div>
+    <h1 class="page-title"><i class="fas fa-vial"></i> New Dilution Sheet</h1>
+    <p class="text-muted mb-0">Select a sheet and source Library Prep batches.</p>
+  </div>
+</div>
+
+<form method="post" id="dilutionCreateForm">
+  {% csrf_token %}
+  <div class="card">
+    <div class="card-header"><i class="fas fa-sliders-h"></i> Batch settings</div>
+    <div class="card-body">
+      <div class="row g-3">
+        <div class="col-12 col-lg-4">
+          <label for="batchName" class="form-label">Name</label><span class="required">*</span>
+          <input id="batchName" name="name" class="form-control" maxlength="200" required>
+        </div>
+        <div class="col-6 col-lg-4">
+          <label for="sheetSelect" class="form-label">Dilution Sheet</label><span class="required">*</span>
+          <select id="sheetSelect" name="sheet_id" class="form-select" required>
+            <option value="">Select sheet</option>
+            {% for item in sheets %}
+            <option value="{{ item.sheet.pk }}">
+              {{ item.sheet.name }}
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-6 col-lg-4">
+          <label for="runDate" class="form-label">Date</label><span class="required">*</span>
+          <input id="runDate" name="date" type="date" value="{{ today }}" class="form-control" required>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-12 col-xl-5">
+      <div class="card h-100">
+        <div class="card-header"><i class="fas fa-layer-group"></i> Source Library Prep batches</div>
+        <div class="card-body">
+          <label for="batchSearch" class="form-label">Search batches</label>
+          <input id="batchSearch" type="search" class="form-control mb-3"
+                 placeholder="Search batch or project">
+          <div class="source-batch-list" id="sourceBatchList">
+            {% for batch in source_batches %}
+            <label class="source-batch-option" data-type="{{ batch.workflowType.sample_type }}"
+                   data-index-kit-id="{{ batch.index_kit_id }}"
+                   data-search="{{ batch.batch_name|lower }} {% for project in batch.projects.all %}{{ project.project_name|lower }} {% endfor %}">
+              <input class="form-check-input source-batch-check" type="checkbox"
+                     name="source_batch_ids" value="{{ batch.pk }}"
+                     data-name="{{ batch.display_name }}"
+                     data-type="{{ batch.workflowType.sample_type }}"
+                     data-index-kit-id="{{ batch.index_kit_id }}">
+              <span>
+                <span class="fw-semibold">{{ batch.display_name }}</span>
+                <span class="d-block small text-muted">
+                  <span class="type-badge type-{{ batch.workflowType.sample_type|lower }}">{{ batch.workflowType.sample_type }}</span> · {{ batch.datePrepped|date:"M j, Y" }}
+                  · Index: <span class="{% if not batch.index_kit_id %}error-message{% endif %}">{{ batch.index_set_name }}</span>
+                  {% if batch.plate_set %} · Plate: {{ batch.plate_set }}{% endif %}
+                </span>
+              </span>
+            </label>
+            {% empty %}
+            <p class="no-batch-option small text-muted">No Library Prep batches available.</p>
+            {% endfor %}
+            <label class="no-batch-option text-muted small d-none" id="noBatchMatches">No matching batches.</label>
+          </div>
+          <div class="form-text mt-2">The batch type is determined by the selected Library Prep workflows. Select batches with the same sample type and Index Set. Batches without an Index Kit defined cannot be selected.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-12 col-xl-7">
+      <div class="card h-100">
+        <div class="card-header justify-content-between">
+          <span><i class="fas fa-vials"></i> Samples preview</span>
+          <span class="badge text-bg-secondary" id="sampleCountBadge">0 / 96</span>
+        </div>
+        <div class="card-body">
+          <div id="udiConflictWarning" class="alert alert-warning d-none mt-0 mb-2" role="alert"></div>
+          <div id="sampleLimitWarning" class="alert alert-warning d-none mt-0 mb-2" role="alert"></div>
+          <div class="table-responsive sample-preview-wrap">
+            <table class="table table-sm table-hover align-middle">
+              <thead class="table-light">
+                <tr><th>Sample</th><th>Source batch</th><th>Plate set</th><th>Index well</th></tr>
+              </thead>
+              <tbody id="samplePreviewBody">
+                <tr><td colspan="4" class="text-muted text-center py-4">Select source Library Prep batches.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="d-flex justify-content-end gap-2 mt-3">
+    <a class="btn btn-outline-lims" href="{% url 'dilution-sheet-list' %}">Cancel</a>
+    <button class="btn btn-accent" id="createBatchBtn" type="submit" disabled>
+      <i class="fas fa-save me-1"></i> Create Dilution Sheet
+    </button>
+  </div>
+</form>
+{{ batch_previews|json_script:"batch-previews-data" }}
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script>
+  const BATCH_PREVIEW_URL = "{% url 'dilution-sheet-batch-preview' %}";
+</script>
+<script src="{% static 'js/dilution_sheet_create.js' %}"></script>
+{% endblock %}

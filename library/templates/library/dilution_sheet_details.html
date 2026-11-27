@@ -1,0 +1,340 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ batch.name }} | Dilution Sheets{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/base.css' %}">
+<link rel="stylesheet" href="{% static 'css/dilution_sheets.css' %}">
+<link rel="stylesheet" href="{% static 'css/libprep_newbatch.css' %}">
+{% endblock %}
+
+{% block content %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{% url 'dilution-sheet-list' %}">Dilution Sheets</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ batch.name }}</li>
+  </ol>
+</nav>
+
+<div class="page-header align-items-start">
+  <div>
+    <h1 class="page-title"><i class="fas fa-vial"></i> {{ batch.name }}</h1>
+    <p class="text-muted mb-0">{{ batch.sheet.name }} · {{ batch.batch_type }}</p>
+    <p class="small text-muted mt-1 mb-0">{{ display_rows|length }} samples</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2 justify-content-end">
+    <a class="btn btn-outline-lims" href="{% url 'dilution-sheet-print' batch.pk %}" target="_blank">
+      <i class="fas fa-print me-1"></i> Print Sheet
+    </a>
+    <a class="btn btn-outline-lims" href="{% url 'dilution-sheet-xlsx' batch.pk %}">
+      <i class="fas fa-file-excel me-1"></i> Export XLSX
+    </a>
+    <a class="btn btn-outline-lims" href="{% url 'dilution-sheet-basespace-csv' batch.pk %}">
+      <i class="fas fa-file-csv me-1"></i> BaseSpace CSV
+    </a>
+  </div>
+</div>
+
+<div class="card mt-4" id="dilutionPlateCard"
+     data-assign-url="{% url 'dilution-sheet-assign-plate' batch.pk %}"
+     data-update-url="{% url 'dilution-sheet-update-plate-sample' batch.pk %}">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2"
+    id="dilutionPlateCardHeader" 
+    role="button"
+    data-bs-toggle="collapse"
+    data-bs-target="#dilutionPlateCardBody"
+    aria-expanded="true"
+    aria-controls="dilutionPlateCardBody">
+    <span><i class="fas fa-th"></i> Dilution plate</span>
+    {% if dilution_plate %}
+    <a class="small" href="{% url 'plate-detail' dilution_plate.pk %}" target="_blank">
+      {{ dilution_plate.plate_name }} <i class="fas fa-external-link-alt"></i>
+    </a>
+    {% endif %}
+  </div>
+  <div class="card-body collapse show" id="dilutionPlateCardBody">
+    <div id="dilutionPlateFeedback" class="alert d-none" role="status"></div>
+    <p class="small text-muted">
+      Select one or more samples from a single source plate, then drag the selection onto the dilution plate.
+      The top-left selected well will map to the destination well. Drops onto other occupied wells are blocked.
+      You can drag placed samples to empty wells or select one and remove it.
+    </p>
+    <div class="plate-legend">
+      <div class="d-flex">
+        <div class="plate-legend-item"><div class="legend-color well-status-pending_prep"></div><span class="small">Pending Prep or QC</span></div>
+        <div class="plate-legend-item"><div class="legend-color well-status-pass"></div><span class="small">Pass</span></div>
+        <div class="plate-legend-item"><div class="legend-color well-status-caution"></div><span class="small">Caution</span></div>
+        <div class="plate-legend-item"><div class="legend-color well-status-fail"></div><span class="small">Fail</span></div>
+      </div>
+    </div>
+    <div id="dilutionPlateUdiConflictWarning" class="alert alert-danger d-none" role="alert">
+      <i class="fas fa-exclamation-triangle me-1"></i> One or more selected samples in the dilution plate have UDI conflicts.
+    </div>
+    <div class="row g-4">
+      <div class="col-12 col-lg-6 col plate-col">
+        {% for source in source_batches %}
+        <div class="card dilution-plate-panel source-batch-card mb-3">
+          <div class="card-header d-flex align-items-center gap-2"
+
+>
+            <div class="flex-grow-1 d-flex align-items-center gap-4" 
+              data-bs-toggle="collapse"
+              data-bs-target="#sourcePlateCardBody_{{ source.pk }}"
+              aria-expanded="true"
+              aria-controls="sourcePlateCardBody_{{ source.pk }}"
+              role="button"
+>
+              <h2 class="h6 mb-1">Library</h2>
+              <div class="fw-semibold">{{ source.display_name }}</div>
+            </div>
+            <a class="btn btn-sm btn-outline-lims dilution-plate-print" style="z-index: 2;" target="_blank" rel="noopener"
+               href="{% url 'dilution-sheet-plate-print' batch.pk 'source' source.pk %}">
+              <i class="fas fa-print me-1"></i>Print layout
+            </a>
+          </div>
+          <div class="card-body collapse show" id="sourcePlateCardBody_{{ source.pk }}" >
+            <div class="dilution-plate-scroll">
+              <div class="dilution-plate-grid">
+                <div></div>
+                {% for column in plate_cols %}<div class="dilution-grid-label">{{ column }}</div>{% endfor %}
+                {% for row in source.plate_grid %}
+                <div class="dilution-grid-label">{{ row.row_letter }}</div>
+                {% for cell in row.cells %}
+                
+                <div class="dilution-plate-well-cell">
+                  {% if cell.well %}
+                  <div class="well well-occupied well-status-{{ cell.well.workflow_status|lower }} source-plate-well "
+                          data-source-batch="{{ source.pk }}"
+                          data-sample-id="{{ cell.well.pk }}"
+                          data-position="{{ cell.position }}"
+                          data-sample-name="{{ cell.well.display_name }}"
+                          title="{{ cell.position }}: {{ cell.well.display_name }}">
+                    <span class="dilution-print-position">{{ cell.position }}</span>
+                    <span class="dilution-sample-label">{{ cell.well.display_name }}</span>
+                  </div>
+                  {% else %}
+                  <div class="well well-empty" aria-hidden="true">
+                    <span class="dilution-print-position">{{ cell.position }}</span>
+                  </div>
+                  {% endif %}
+                </div>
+                {% endfor %}
+                {% endfor %}
+              </div>
+            </div>
+            {% if source.unplaced_samples %}
+            <p class="small text-warning mb-0 mt-2">
+              {{ source.unplaced_samples|length }} sample{{ source.unplaced_samples|length|pluralize }}
+              without a valid source well cannot be assigned by drag and drop.
+            </p>
+            {% endif %}
+          </div>
+        </div>
+        {% empty %}
+        <p class="text-muted mb-0">No source Library Prep batches.</p>
+        {% endfor %}
+      </div>
+
+      <div class="col-12 col-lg-6 col plate-col">
+        <div class="card dilution-plate-panel mb-3">
+          <div class="card-header d-flex justify-content-between align-items-center gap-2">
+            <div>
+              <h2 class="h6 mb-1">Dilution plate</h2>
+              {% if dilution_plate %}
+              <div class="small text-muted">
+                <a href="#" class="dilution-location-link"
+                   data-racks-url="{% url 'rack-list-json' %}"
+                   data-slots-url-template="{% url 'rack-slots-json' 0 %}"
+                   data-move-url="{% url 'plate-move' dilution_plate.pk %}"
+                   data-plate-id="{{ dilution_plate.pk }}"
+                   data-current-rack="{{ dilution_plate.rack_id|default:'' }}"
+                   data-current-slot="{{ dilution_plate.rack_location|default:'' }}"
+                   data-plate-name="{{ dilution_plate.plate_name }}">
+                  <span class="dilution-location-name">
+                    {{ dilution_plate.location.locationName|default:"Location not assigned" }}
+                  </span>
+                </a>
+                {% if dilution_plate.rack %}
+                <span class="dilution-rack-location"> · {{ dilution_plate.rack.rack_name }} [{{ dilution_plate.rack_location }}]</span>
+                {% endif %}
+              </div>
+              {% endif %}
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span class="small text-muted dilution-plate-selection-count" id="dilutionPlateSelectionCount">0 selected</span>
+              {% if dilution_plate %}
+              <a class="btn btn-sm btn-outline-lims dilution-plate-print" target="_blank" rel="noopener"
+                 href="{% url 'dilution-sheet-plate-print' batch.pk 'dilution' dilution_plate.pk %}">
+                <i class="fas fa-print me-1"></i>Print layout
+              </a>
+              {% endif %}
+            </div>
+          </div>
+          <div class="card-body">
+            {% if dilution_plate %}
+            <div class="dilution-plate-scroll">
+              <div class="dilution-plate-grid">
+                <div></div>
+                {% for column in plate_cols %}<div class="dilution-grid-label">{{ column }}</div>{% endfor %}
+                {% for row in dilution_plate.plate_grid %}
+                <div class="dilution-grid-label">{{ row.row_letter }}</div>
+                {% for cell in row.cells %}
+                <div class="dilution-plate-well-cell">
+                  <div
+                          class="dilution-plate-well well {% if cell.well and cell.well.plate_well.well_type != 'empty' %}well-occupied well-status-{{ cell.well.library_prep_sample.workflow_status|lower }} well-{{ cell.well.plate_well.sample.sample_type | lower }} {% else %}well-empty{% endif %}"
+                          data-position="{{ cell.position }}"
+                          {% if cell.well %}
+                          data-row-id="{{ cell.well.pk }}"
+                          data-sample-name="{{ cell.well.library_prep_sample.display_name }}"
+                          data-udi-number="{{ cell.well.library_prep_sample.libraryIndex.udi_number }}"
+                          draggable="true"
+                          title="{{ cell.position }}: {{ cell.well.library_prep_sample.display_name }}"
+                          {% else %}
+                          title="{{ cell.position }}"
+                          {% endif %}>
+                    <span class="dilution-print-position">{{ cell.position }}</span>
+                    <span class="dilution-plate-well-label">{% if cell.well %}{{ cell.well.library_prep_sample.display_name }}{% else %}{{ cell.position }}{% endif %}</span>
+                  </div>
+                  {% if cell.well %}
+                  <div type="button" class="dilution-plate-well-remove"
+                          aria-label="Remove {{ cell.well.library_prep_sample.display_name }} from {{ cell.position }}"
+                          title="Remove sample from {{ cell.position }}">
+                    <i class="fas fa-times"></i>
+                  </div>
+                  {% endif %}
+                </div>
+                {% endfor %}
+                {% endfor %}
+              </div>
+            </div>
+            {% else %}
+            <p class="text-danger mb-0">No dilution plate is associated with this dilution sheet.</p>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"
+    data-bs-toggle="collapse"
+    data-bs-target="#dilutionSheetCardBody"
+    aria-expanded="true"
+    aria-controls="dilutionSheetCardBody"
+    role="button"
+  ><i class="fas fa-cog"></i> Dilution Sheet</div>
+  <div class="card-body collapse show" id="dilutionSheetCardBody">
+    <form method="post" id="dilutionSheetForm" data-recalculate-url="{% url 'dilution-sheet-recalculate' batch.pk %}">
+      {% csrf_token %}
+      <div class="row g-3 align-items-end">
+        <div class="col-12 col-md-3 col-lg-2">
+          <label for="dilutionDate" class="form-label">Date</label>
+          <input id="dilutionDate" name="date" type="date" class="form-control" value="{{ batch.date|date:'Y-m-d' }}" required>
+        </div>
+        {% for setting in setting_rows %}
+        <div class="col-6 col-md-3 col-lg-2">
+          <label for="setting_{{ setting.key }}" class="form-label">{{ setting.spec.label }}</label>
+          <input id="setting_{{ setting.key }}" name="setting_{{ setting.key }}" type="number" step="any"
+                 min="0.000001" class="form-control dilution-setting"
+                 data-setting="{{ setting.key }}" value="{{ setting.value }}">
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 align-items-center mt-3 mb-2">
+        <span class="small fw-semibold">Selected rows: <span id="selectedRowCount">0</span></span>
+        <span class="small text-muted">Selecting rows and changing a value in the sheet will apply that value to all selected rows.</span>
+        <button type="submit" class="btn btn-sm btn-accent ms-md-auto">
+          <i class="fas fa-save me-1"></i> Save Changes
+        </button>
+      </div>
+
+      <div class="table-responsive dilution-table-wrap overflow-auto">
+        <table class="table table-sm table-bordered align-middle dilution-table" id="dilutionTable">
+          <thead id="dilutionHeaders">
+            {% for header_row in header_rows %}
+            <tr>
+              {% if forloop.first %}
+              <th rowspan="{{ header_rows|length }}" class="selection-header text-center">
+                <input type="checkbox" class="form-check-input dilution-select-all"
+                       aria-label="Select all rows">
+              </th>
+              {% endif %}
+              {% for cell in header_row %}
+              <th colspan="{{ cell.colspan }}" rowspan="{{ cell.rowspan }}">{{ cell.label }}</th>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </thead>
+          <tbody>
+            {% for row in display_rows %}
+            <tr data-row-id="{{ row.record.pk }}">
+              <td class="text-center">
+                <input type="checkbox" class="form-check-input dilution-row-select"
+                       aria-label="Select {{ row.sample_name }}">
+              </td>
+              {% for cell in row.cells %}
+              <td data-field="{{ cell.key }}">
+                {% if cell.editable and cell.editor == "text" %}
+                <input type="text" maxlength="200"
+                       class="form-control form-control-sm dilution-input"
+                       name="row_{{ row.record.pk }}__{{ cell.key }}"
+                       data-field="{{ cell.key }}" data-row-id="{{ row.record.pk }}"
+                       value="{{ cell.value }}">
+                {% elif cell.editable %}
+                <input type="number" min="0" step="any"
+                       class="form-control form-control-sm dilution-input"
+                       name="row_{{ row.record.pk }}__{{ cell.key }}"
+                       data-field="{{ cell.key }}" data-row-id="{{ row.record.pk }}"
+                       value="{{ cell.value }}">
+                {% elif cell.key == "index_udi" %}
+                  <span class="dilution-value">{{ cell.value|default:"—" }}</span>
+                  <span class="index-missing small text-danger {% if row.index %}d-none{% endif %}">Index unavailable</span>
+                {% elif cell.value != None and cell.value != "" %}
+                  <span class="dilution-value">{{ cell.value }}</span>
+                {% else %}
+                  <span class="text-muted dilution-value">—</span>
+                {% endif %}
+              </td>
+              {% endfor %}
+            </tr>
+            {% empty %}
+            <tr><td colspan="20" class="text-center text-muted py-4">No samples in this dilution sheet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if dilution_plate %}
+<div class="nb-modal-backdrop dilution-location-modal-backdrop" id="dilutionLocationModal"
+     role="dialog" aria-modal="true" aria-labelledby="dilutionLocationModalTitle" hidden>
+  <div class="nb-modal nb-modal-wide">
+    <div class="nb-modal-title" id="dilutionLocationModalTitle">Assign dilution plate location</div>
+    <div class="nb-modal-body">
+      <p class="small text-muted">Choose an available rack slot for {{ dilution_plate.plate_name }}.</p>
+      <div id="dilutionLocationRacks" class="dilution-location-racks">
+        <span class="text-muted">Loading racks…</span>
+      </div>
+      <div id="dilutionLocationStatus" class="small mt-2" role="status"></div>
+    </div>
+    <div class="nb-modal-actions mt-3">
+      <button type="button" class="btn btn-outline-lims" id="dilutionLocationCancel">Cancel</button>
+      <button type="button" class="btn btn-accent" id="dilutionLocationSave" disabled>Assign location</button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{{ header_rows|json_script:"initial-header-rows" }}
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script src="{% static 'js/dilution_sheet_details.js' %}"></script>
+<script src="{% static 'js/dilution_plate.js' %}"></script>
+{% endblock %}

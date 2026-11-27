@@ -3,6 +3,7 @@ from django.db import models
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
+from django.utils import timezone
 
 from django.core.validators import FileExtensionValidator
 
@@ -488,11 +489,11 @@ class LibraryPrepBatch(models.Model):
 
     @property
     def sample_count(self):
-        return self.samples.filter(plateWell__well_type='sample').count()
+        return self.samples.filter(is_control=False).count()
 
     @property
     def control_count(self):
-        return self.samples.filter(plateWell__well_type='control').count()
+        return self.samples.filter(is_control=True).count()
 
     @property
     def total_reaction_count(self):
@@ -602,11 +603,17 @@ class SampleLibraryStatus(models.TextChoices):
     CONTROL      = 'control',      _('Control')
  
 
+class LibraryControlType(models.TextChoices):
+    POSITIVE = 'positive', _('Positive Control')
+    NEGATIVE = 'negative', _('Negative Control')
+
+
 class LibraryPrepSample(models.Model):
     """
     One sample (or control) within a LibraryPrepBatch.
 
-    sampleQC is nullable for control wells (positive / negative).
+    is_control distinguishes controls explicitly; control_type identifies
+    positive vs negative controls. Controls have no SampleQC record.
     plateWell is intentionally null at batch creation time, it is
     assigned later when the physical plate layout is confirmed and
     PlateWell records are committed.
@@ -626,6 +633,17 @@ class LibraryPrepSample(models.Model):
         related_name='libraryPrepSamples',
         verbose_name=_("Sample QC"),
         help_text=_("Null for control wells."),
+    )
+    is_control = models.BooleanField(
+        default=False,
+        verbose_name=_("Is Control"),
+    )
+    control_type = models.CharField(
+        max_length=10,
+        choices=LibraryControlType.choices,
+        blank=True,
+        default='',
+        verbose_name=_("Control Type"),
     )
     plateWell = models.ForeignKey(
         'locations.PlateWell',
@@ -701,15 +719,21 @@ class LibraryPrepSample(models.Model):
         verbose_name_plural = _("Library Prep Samples")
 
     def __str__(self):
-        name = self.sampleQC.sample.sample_name if self.sampleQC_id else "Control"
+        name = self.display_name
         well = self.planned_well_position or (
             self.plateWell.well_position if self.plateWell_id else "?"
         )
         return f"{name} @ {well} (Batch {self.libPrepBatch_id})"
 
     @property
+    def display_name(self):
+        if self.is_control:
+            return self.get_control_type_display() if self.control_type else "Control"
+        return self.sampleQC.sample.sample_name if self.sampleQC_id else "Unlinked sample"
+
+    @property
     def workflow_status(self):
-        if self.sampleQC_id is None:
+        if self.is_control:
             return SampleLibraryStatus.CONTROL
 
         if self.prepAction == PrepAction.SKIP:
@@ -946,3 +970,108 @@ class LibraryQC(models.Model):
                 pass
             self.nmCalculated = self.calculate_nm(workflow_type)
         super().save(*args, **kwargs)
+
+
+class DilutionBatchType(models.TextChoices):
+    DNA = "DNA", _("DNA")
+    RNA = "RNA", _("RNA")
+
+
+class DilutionSheet(models.Model):
+    """A versioned sheet layout defined in library.dilution_sheets."""
+
+    key = models.SlugField(max_length=60, unique=True)
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = _("Dilution Sheet")
+        verbose_name_plural = _("Dilution Sheets")
+
+    def __str__(self):
+        return self.name
+
+
+class DilutionSheetBatch(models.Model):
+    """One dilution sheet run drawing samples from one or more prep batches."""
+
+    name = models.CharField(max_length=200)
+    sheet = models.ForeignKey(
+        DilutionSheet,
+        on_delete=models.PROTECT,
+        related_name="batches",
+    )
+    batch_type = models.CharField(
+        max_length=10,
+        choices=DilutionBatchType.choices,
+    )
+    date = models.DateField(default=timezone.localdate)
+    plate = models.OneToOneField(
+        "locations.Plate",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dilution_sheet_batch",
+    )
+    source_batches = models.ManyToManyField(
+        LibraryPrepBatch,
+        related_name="dilution_sheet_batches",
+    )
+    settings = models.JSONField(default=dict, blank=True)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="dilution_sheet_batches_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-date", "-created_at"]
+        verbose_name = _("Dilution Sheet Batch")
+        verbose_name_plural = _("Dilution Sheet Batches")
+
+    def __str__(self):
+        return self.name
+
+
+class DilutionSheetSample(models.Model):
+    """A source prep sample and its saved editable dilution-sheet values."""
+
+    batch = models.ForeignKey(
+        DilutionSheetBatch,
+        on_delete=models.CASCADE,
+        related_name="sheet_samples",
+    )
+    library_prep_sample = models.ForeignKey(
+        LibraryPrepSample,
+        on_delete=models.PROTECT,
+        related_name="dilution_sheet_rows",
+    )
+    dilution_plate_well = models.ForeignKey(
+        "locations.PlateWell",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="dilution_sheet_samples",
+    )
+    values = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["library_prep_sample__libraryIndex__well", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["batch", "library_prep_sample"],
+                name="unique_source_sample_per_dilution_batch",
+            ),
+            models.UniqueConstraint(
+                fields=["batch", "dilution_plate_well"],
+                condition=models.Q(dilution_plate_well__isnull=False),
+                name="unique_dilution_plate_well",
+            ),
+        ]
+        verbose_name = _("Dilution Sheet Sample")
+        verbose_name_plural = _("Dilution Sheet Samples")
+
+    def __str__(self):
+        return f"{self.library_prep_sample} in {self.batch}"

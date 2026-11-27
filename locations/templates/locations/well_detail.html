@@ -21,7 +21,10 @@
   <div>
     <h1 class="page-title mb-0">
       <span class="sample-id" style="font-size:1.2rem;">
-        {% if sample %}{{ sample.sample_name }}{% else %}Well {{ well.well_position }}{% endif %}
+        {% if sample %}{{ sample.sample_name }}
+        {% elif latest_dilution_row %}{{ latest_dilution_row.library_prep_sample.display_name }}
+        {% elif latest_lib_sample %}{{ latest_lib_sample.display_name }}
+        {% else %}Well {{ well.well_position }}{% endif %}
       </span>
     </h1>
     <div class="mt-1 d-flex gap-2 align-items-center flex-wrap">
@@ -29,6 +32,12 @@
       <span class="lims-badge badge-{{ sample.sample_type|lower }}">{{ sample.sample_type }}</span>
       {% endif %}
       <span class="lims-badge badge-{{ well.well_type }}">{{ well.get_well_type_display }}</span>
+      {% if latest_dilution_row and latest_dilution_row.library_prep_sample.is_control %}
+      <span class="lims-badge badge-control">{{ latest_dilution_row.library_prep_sample.get_control_type_display|default:"Control" }}</span>
+      {% elif latest_lib_sample and latest_lib_sample.is_control %}
+      <span class="lims-badge badge-control">{{ latest_lib_sample.get_control_type_display|default:"Control" }}</span>
+      {% endif %}
+      {% if sample %}
       {% with latest_qc=sample.qc_results.first %}
       {% if latest_qc %}
       <span class="lims-badge badge-{{ latest_qc.qc_status|lower }}">Sample QC: {{ latest_qc.qc_status }}</span>
@@ -36,7 +45,8 @@
       <span class="lims-badge badge-pending">No Sample QC</span>
       {% endif %}
       {% endwith %}
-      {% if latest_lib_sample %}
+      {% endif %}
+      {% if latest_lib_sample and not latest_lib_sample.is_control %}
       <span class="lims-badge status-{{ latest_lib_sample.workflow_status }}">
         {{ latest_lib_sample.workflow_status_label }}
       </span>
@@ -116,10 +126,73 @@
       </div>
     </div>
 
+    {% if dilution_rows %}
+    <div class="card mb-3">
+      <div class="card-header"><i class="fas fa-tint"></i> Dilution Sample</div>
+      <div class="card-body p-0">
+        <table class="table table-lims mb-0">
+          <tbody>
+            {% for row in dilution_rows %}
+            <tr>
+              <td class="detail-label">Dilution Sheet</td>
+              <td>
+                <a href="{% url 'dilution-sheet-details' row.batch.pk %}"
+                   style="color:var(--accent);text-decoration:none;">
+                  {{ row.batch.name }}
+                </a>
+              </td>
+            </tr>
+            <tr>
+              <td class="detail-label">Library Prep Batch</td>
+              <td>
+                <a href="{% url 'libprep-detail' row.library_prep_sample.libPrepBatch.pk %}"
+                   style="color:var(--accent);text-decoration:none;">
+                  {{ row.library_prep_sample.libPrepBatch }}
+                </a>
+              </td>
+            </tr>
+            <tr>
+              <td class="detail-label">Sample</td>
+              <td>
+                {{ row.library_prep_sample.display_name }}
+                {% if row.library_prep_sample.is_control %}
+                <span class="lims-badge badge-control">
+                  {{ row.library_prep_sample.get_control_type_display|default:"Control" }}
+                </span>
+                {% elif row.library_prep_sample.sampleQC.sample %}
+                <span class="lims-badge badge-{{ row.library_prep_sample.sampleQC.sample.sample_type|lower }}">
+                  {{ row.library_prep_sample.sampleQC.sample.sample_type }}
+                </span>
+                {% endif %}
+              </td>
+            </tr>
+            <tr>
+              <td class="detail-label">Index</td>
+              <td>
+                {% if row.library_prep_sample.libraryIndex %}
+                  {{ row.library_prep_sample.libraryIndex.indexKit.name }}
+                  · {{ row.library_prep_sample.libraryIndex.plateSet|default:"—" }}
+                  / {{ row.library_prep_sample.libraryIndex.well }}
+                  {% if row.library_prep_sample.libraryIndex.udi_number %}
+                  · {{ row.library_prep_sample.libraryIndex.udi_number }}
+                  {% endif %}
+                {% else %}—{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
     {% if sample %}
     <!-- SAMPLE INFO -->
     <div class="card mb-3">
-      <div class="card-header"><i class="fas fa-vial"></i> Sample Details</div>
+      <div class="card-header">
+        <i class="fas fa-vial"></i>
+        {% if well.well_type == "dilution" %}Source Sample Details{% else %}Sample Details{% endif %}
+      </div>
       <div class="card-body p-0">
         <table class="table table-lims mb-0">
           <tbody>
@@ -196,6 +269,7 @@
       </div>
       {% endif %}
     </div>
+    {% endif %}
 
     <!-- LIBRARY PREP -->
     {% if lib_samples %}
@@ -313,7 +387,6 @@
       </div>
     </div>
     {% endif %}
-    {% endif %}{# /if sample #}
 
   </div>
 
@@ -321,6 +394,7 @@
   <div class="col-lg-5">
 
     <!-- PIPELINE STAGE -->
+    {% if latest_lib_sample and not latest_lib_sample.is_control %}
     <div class="card mb-3">
       <div class="card-header"><i class="fas fa-stream"></i> Pipeline Stage</div>
       <div class="card-body p-3">
@@ -368,6 +442,7 @@
         {% endwith %}
       </div>
     </div>
+    {% endif %}
 
     {% if sample %}
     <!-- CASE / PROJECT -->

@@ -279,7 +279,7 @@
         {% for row in prep_rows %}
         <tr class="{% if row.calc.insufficient %}row-insufficient{% elif row.calc.speedvac_required %}row-speedvac{% elif row.calc.dilution %}row-dilute-{{ row.calc.dilution.factor }}{% endif %}">
             <td class="mono">{{ row.well_pos|default:"—" }}</td>
-            <td>{% if row.is_control %}Control{% else %}{{ row.sample_name }}{% endif %}</td>
+            <td>{{ row.sample_name }}</td>
             {% if row.is_control %}
                 <td colspan="{% if workflow.uses_qia_spike %}5{% else %}4{% endif %}" style="color:var(--muted);">no prep calculation</td>
             {% else %}

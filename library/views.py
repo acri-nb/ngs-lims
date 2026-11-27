@@ -17,11 +17,13 @@ from django.db.models import Prefetch
 from django.http import JsonResponse
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from .models import (
     LibraryPrepBatch,
     LibraryPrepBatchAuditLog,
     LibraryPrepSample,
+    LibraryControlType,
     WorkflowType,
     WorkflowTypeStep,
     WorkflowStepRowOrder,
@@ -55,10 +57,9 @@ def libprep_list(request):
         samples = list(batch.samples.select_related('qcResult').all())
         total   = len(samples)
 
-        # workflow_status is only meaningful for real samples; controls
-        # get their own separate count, not part of the progress bar.
-        counts = Counter(s.workflow_status for s in samples if s.sampleQC_id)
-        control_count = sum(1 for s in samples if s.sampleQC_id is None)
+        # Controls get their own separate count, not part of the progress bar.
+        counts = Counter(s.workflow_status for s in samples if not s.is_control)
+        control_count = sum(1 for s in samples if s.is_control)
 
         pending_prep = counts.get(SampleLibraryStatus.PENDING_PREP, 0)
         pending_qc   = counts.get(SampleLibraryStatus.PENDING_QC, 0)
@@ -159,8 +160,7 @@ def libprep_detail(request, batch_id):
                 'sample':     sample,
                 'occupied':   sample is not None,
                 'is_control': (
-                    sample.plateWell.well_type == 'control'
-                    if sample and sample.plateWell else False
+                    sample.is_control if sample else False
                 ),
             })
         grid.append({'row_letter': row, 'cells': row_cells})
@@ -199,7 +199,142 @@ def libprep_detail(request, batch_id):
         'workflow':        batch.workflowType,
         'libqc_batch':     libqc_batch,
         'libraryqc_rows':  libraryqc_rows,
+        'can_assign_plate_set': (
+            batch.workflowType.logs_plate_and_well
+            and batch.samples.filter(libraryIndex__isnull=True).exists()
+        ),
+        'index_kit_options': [
+            {
+                'id': kit.pk,
+                'name': kit.name,
+                'plate_sets': sorted({index.plateSet for index in kit.indexes.all()}),
+            }
+            for kit in IndexKit.objects.filter(
+                workflowTypes=batch.workflowType,
+            ).distinct().prefetch_related('indexes')
+        ] if batch.workflowType.logs_plate_and_well else [],
     })
+
+
+@lab_staff_required
+@require_POST
+def libprep_assign_plate_set(request, batch_id):
+    batch = get_object_or_404(
+        LibraryPrepBatch.objects.select_related('workflowType', 'plate'),
+        pk=batch_id,
+    )
+    if not batch.workflowType.logs_plate_and_well:
+        messages.error(request, 'This workflow does not use Plate Set and Well index assignment.')
+        return redirect('libprep-detail', batch_id=batch.pk)
+
+    kit = IndexKit.objects.filter(
+        pk=request.POST.get('index_kit_id'),
+        workflowTypes=batch.workflowType,
+    ).first()
+    if kit is None:
+        messages.error(request, 'Select an Index Kit configured for this workflow.')
+        return redirect('libprep-detail', batch_id=batch.pk)
+
+    plate_set = request.POST.get('plate_set')
+    if plate_set == '__single_plate__':
+        plate_set = ''
+    available_plate_sets = set(kit.indexes.values_list('plateSet', flat=True).distinct())
+    if plate_set not in available_plate_sets:
+        messages.error(request, 'Select a Plate Set available in the chosen Index Kit.')
+        return redirect('libprep-detail', batch_id=batch.pk)
+
+    samples = list(batch.samples.select_related(
+        'sampleQC__sample',
+        'plateWell',
+        'libraryIndex',
+    ))
+    if not samples:
+        messages.error(request, 'This batch has no Library Prep samples to assign.')
+        return redirect('libprep-detail', batch_id=batch.pk)
+
+    sample_positions = {}
+    for sample in samples:
+        well_position = (
+            sample.plateWell.well_position
+            if sample.plateWell_id
+            else sample.planned_well_position
+        )
+        if not well_position:
+            messages.error(request, f'No physical well is recorded for {sample}.')
+            return redirect('libprep-detail', batch_id=batch.pk)
+        if sample.plateWell_id and batch.plate_id and sample.plateWell.plate_id != batch.plate_id:
+            messages.error(request, f'{sample} is assigned to a well on a different plate.')
+            return redirect('libprep-detail', batch_id=batch.pk)
+        if well_position in sample_positions:
+            messages.error(request, f'More than one Library Prep sample is assigned to well {well_position}.')
+            return redirect('libprep-detail', batch_id=batch.pk)
+        sample_positions[well_position] = sample
+
+    plate_wells = {}
+    if any(not sample.plateWell_id for sample in samples):
+        if not batch.plate_id:
+            messages.error(request, 'This batch has no physical plate for assigning missing wells.')
+            return redirect('libprep-detail', batch_id=batch.pk)
+        plate_wells = {
+            well.well_position: well
+            for well in PlateWell.objects.filter(
+                plate_id=batch.plate_id,
+                well_position__in=sample_positions,
+            )
+        }
+
+    indexes_by_well = {
+        index.well.upper(): index
+        for index in kit.indexes.filter(plateSet__iexact=plate_set)
+    }
+    pending_updates = []
+    errors = []
+    for well_position, sample in sample_positions.items():
+        plate_well = sample.plateWell if sample.plateWell_id else plate_wells.get(well_position)
+        if plate_well is None:
+            errors.append(f'{well_position}: no matching physical well exists on the batch plate')
+            continue
+        if (
+            not sample.is_control
+            and sample.sampleQC_id
+            and plate_well.sample_id
+            and plate_well.sample_id != sample.sampleQC.sample_id
+        ):
+            errors.append(f'{well_position}: the physical well is assigned to a different sample')
+            continue
+        index = indexes_by_well.get(well_position.upper())
+        if index is None:
+            errors.append(f'{well_position}: no index exists in plate set "{plate_set or "Single plate"}"')
+            continue
+        pending_updates.append((sample, plate_well, index))
+
+    if errors:
+        messages.error(request, 'Plate Set was not assigned. ' + '; '.join(errors))
+        return redirect('libprep-detail', batch_id=batch.pk)
+
+    with transaction.atomic():
+        for sample, plate_well, index in pending_updates:
+            sample.plateWell = plate_well
+            update_fields = ['plateWell']
+            sample.libraryIndex = index
+            update_fields.append('libraryIndex')
+            sample.save(update_fields=update_fields)
+        LibraryPrepBatchAuditLog.objects.create(
+            batch=batch,
+            changed_by=request.user,
+            action=LibraryPrepBatchAuditLog.ACTION_SAMPLES,
+            detail=(
+                f'Plate Set "{plate_set or "Single plate"}" assigned using '
+                f'Index Kit "{kit.name}" for {len(pending_updates)} Library Prep samples.'
+            ),
+        )
+
+    messages.success(
+        request,
+        f'Plate Set "{plate_set or "Single plate"}" assigned to {len(pending_updates)} samples.',
+    )
+    return redirect('libprep-detail', batch_id=batch.pk)
+
 
 def _parse_float(val):
     
@@ -238,7 +373,7 @@ def library_sample_edit(request, sample_id):
     )
     batch = sample.libPrepBatch
     workflow = batch.workflowType
-    is_control = sample.sampleQC_id is None
+    is_control = sample.is_control
     well_pos = (
         sample.plateWell.well_position if sample.plateWell_id
         else sample.planned_well_position
@@ -262,22 +397,21 @@ def library_sample_edit(request, sample_id):
 
         sample.save(update_fields=update_fields)
 
-        if not is_control:
-            libqc_batch = _get_or_create_libqc_batch(batch, request.user)
-            libqc, _created = LibraryQC.objects.get_or_create(
-                libPrepSample=sample,
-                defaults={'libQCBatch': libqc_batch},
-            )
-            libqc.qubit_ng_ul = _parse_float(request.POST.get('qubit_ng_ul'))
-            if workflow.qc_method == 'qubit_tapestation':
-                libqc.fragmentSizesAvgBP = _parse_float(request.POST.get('fragmentSizesAvgBP'))
-                libqc.dimerPeak_pct = _parse_float(request.POST.get('dimerPeak_pct'))
-                libqc.region_pct = _parse_float(request.POST.get('region_pct'))
-                libqc.region_nm = _parse_float(request.POST.get('region_nm'))
-            libqc.nmCalculated = libqc.calculate_nm(workflow_type=workflow)
-            libqc.QCstatus = libqc.calculate_qc_status(workflow_type=workflow)
-            libqc.createdBy = request.user
-            libqc.save()
+        libqc_batch = _get_or_create_libqc_batch(batch, request.user)
+        libqc, _created = LibraryQC.objects.get_or_create(
+            libPrepSample=sample,
+            defaults={'libQCBatch': libqc_batch},
+        )
+        libqc.qubit_ng_ul = _parse_float(request.POST.get('qubit_ng_ul'))
+        if workflow.qc_method == 'qubit_tapestation':
+            libqc.fragmentSizesAvgBP = _parse_float(request.POST.get('fragmentSizesAvgBP'))
+            libqc.dimerPeak_pct = _parse_float(request.POST.get('dimerPeak_pct'))
+            libqc.region_pct = _parse_float(request.POST.get('region_pct'))
+            libqc.region_nm = _parse_float(request.POST.get('region_nm'))
+        libqc.nmCalculated = libqc.calculate_nm(workflow_type=workflow)
+        libqc.QCstatus = libqc.calculate_qc_status(workflow_type=workflow)
+        libqc.createdBy = request.user
+        libqc.save()
 
         LibraryPrepBatchAuditLog.objects.create(
             batch=batch,
@@ -546,7 +680,7 @@ def _get_prep_sheet_rows(batch):
 
     rows = []
     for s in samples:
-        is_control = s.sampleQC_id is None
+        is_control = s.is_control
         well_pos = s.plateWell.well_position if s.plateWell_id else s.planned_well_position
 
         if is_control:
@@ -554,7 +688,7 @@ def _get_prep_sheet_rows(batch):
                 'well_pos':      well_pos,
                 'is_control':    True,
                 'sample':        None,
-                'sample_name':   'Control',
+                'sample_name':   s.display_name,
                 'conc':          None,
                 'calc':          None,
                 'library_sample': s,
@@ -648,7 +782,6 @@ def _get_libraryqc_rows(batch):
     samples = (
         batch.samples
         .select_related('sampleQC__sample', 'plateWell', 'qcResult')
-        .filter(sampleQC__isnull=False)  # controls skip Library QC
     )
     rows = []
     for s in samples:
@@ -656,7 +789,7 @@ def _get_libraryqc_rows(batch):
         qc = getattr(s, 'qcResult', None)
         rows.append({
             'well_pos':    well_pos,
-            'sample_name': s.sampleQC.sample.sample_name,
+            'sample_name': s.display_name,
             'status':      s.workflow_status,
             'status_label': s.workflow_status_label,
             'qc':          qc,
@@ -818,10 +951,7 @@ def libprep_import_results(request, batch_id):
                 skipped.append(well)
                 continue
 
-            row_label = (
-                sample.sampleQC.sample.sample_name
-                if sample.sampleQC_id else f'{well} (control)'
-            )
+            row_label = f'{sample.display_name} ({well})'
             row_changed = False
 
             # Index: Plate Set + Well, or UDI directly
@@ -849,7 +979,7 @@ def libprep_import_results(request, batch_id):
             if row_changed:
                 sample.save(update_fields=['libraryIndex', 'PCRCycles'])
 
-            # Library QC values, only meaningful for real samples (not controls)
+            # Library QC values are collected for controls as well as samples.
             qubit        = to_float(get_col(row, 'qubit_ng_ul', 'qubit'))
             avg_lib_size = None
             dimer_pct    = None
@@ -864,9 +994,7 @@ def libprep_import_results(request, batch_id):
 
             has_qc_data = any(v is not None for v in (qubit, avg_lib_size, dimer_pct, region_pct, region_nm))
 
-            if not has_qc_data or sample.sampleQC_id is None:
-                # Controls don't carry a SampleQC/Sample and don't get
-                # Library QC rows (for now); nothing more to do for them.
+            if not has_qc_data:
                 if row_changed:
                     updated.append(row_label)
                 continue
@@ -1094,6 +1222,9 @@ def _validate_batch_composition(placements, workflow, project_ids=None):
     control_ids = {
         v['qcId'] for v in placements.values() if v.get('isControl', False)
     }
+    invalid_control_ids = control_ids - {'pos', 'neg'}
+    if invalid_control_ids:
+        errors.append('Each control must be identified as positive or negative.')
 
     if not non_control_ids:
         errors.append('Batch contains only controls add at least one real sample.')
@@ -1331,14 +1462,20 @@ def _save_new_batch(request, projects):
         for well_pos, info in placements.items():
             qc_id      = info.get('qcId')
             is_control = info.get('isControl', False)
+            control_type = {
+                'pos': LibraryControlType.POSITIVE,
+                'neg': LibraryControlType.NEGATIVE,
+            }.get(qc_id, '')
             status     = info.get('status', '')
 
             source_qc = None
             conc      = None
 
             if is_control:
-                # Positive / negative controls: no SampleQC record
-                control_label = info.get('sampleName', 'Control')
+                control_label = (
+                    LibraryControlType(control_type).label
+                    if control_type else info.get('sampleName', 'Control')
+                )
                 placement_summary.append(
                     f'{well_pos}: {control_label} [control]'
                 )
@@ -1378,7 +1515,7 @@ def _save_new_batch(request, projects):
             )
 
             if is_control:
-                plate_well.well_type = "control"
+                plate_well.well_type = "library"
                 plate_well.sample = None
             else:
                 plate_well.well_type = "library"
@@ -1398,6 +1535,8 @@ def _save_new_batch(request, projects):
             LibraryPrepSample.objects.create(
                 libPrepBatch=batch,
                 sampleQC=source_qc,
+                is_control=is_control,
+                control_type=control_type,
                 plateWell=plate_well,
                 concentrationInput=conc,
                 volumeSample_ul=vol_sample,

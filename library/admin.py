@@ -14,6 +14,9 @@ from .models import (
     LibraryPrepSample,
     LibraryQCBatch,
     LibraryQC,
+    DilutionSheet,
+    DilutionSheetBatch,
+    DilutionSheetSample,
 )
 
 
@@ -169,12 +172,36 @@ class LibraryIndexAdmin(admin.ModelAdmin):
     autocomplete_fields = ["indexKit"]
 
 
+@admin.register(DilutionSheet)
+class DilutionSheetAdmin(admin.ModelAdmin):
+    list_display = ("name", "key")
+    search_fields = ("name", "key")
+
+
+class DilutionSheetSampleInline(admin.TabularInline):
+    model = DilutionSheetSample
+    extra = 0
+    autocomplete_fields = ["library_prep_sample"]
+
+
+@admin.register(DilutionSheetBatch)
+class DilutionSheetBatchAdmin(admin.ModelAdmin):
+    list_display = ("name", "sheet", "batch_type", "date", "created_by")
+    list_filter = ("sheet", "batch_type", "date")
+    search_fields = ("name",)
+    date_hierarchy = "date"
+    filter_horizontal = ("source_batches",)
+    inlines = [DilutionSheetSampleInline]
+
+
 #  Library Prep Batches
 class LibraryPrepSampleInline(admin.TabularInline):
     model = LibraryPrepSample
     extra = 0
     fields = (
         "planned_well_position",
+        "is_control",
+        "control_type",
         "sampleQC",
         "libraryIndex",
         "prepAction",
@@ -255,9 +282,22 @@ class LibraryPrepSampleAdmin(admin.ModelAdmin):
     autocomplete_fields elsewhere (e.g. LibraryQC below); day-to-day editing
     normally happens through the LibraryPrepBatch inline instead.
     """
-    list_display = ("__str__", "libPrepBatch", "planned_well_position", "prepAction", "libraryIndex")
-    list_filter = ("prepAction", "libPrepBatch__workflowType")
-    search_fields = ("planned_well_position", "libPrepBatch__batch_name", "sampleQC__sample__sample_name")
+    list_display = (
+        "__str__",
+        "libPrepBatch",
+        "planned_well_position",
+        "is_control",
+        "control_type",
+        "prepAction",
+        "libraryIndex",
+    )
+    list_filter = ("is_control", "control_type", "prepAction", "libPrepBatch__workflowType")
+    search_fields = (
+        "planned_well_position",
+        "control_type",
+        "libPrepBatch__batch_name",
+        "sampleQC__sample__sample_name",
+    )
     raw_id_fields = ["sampleQC", "plateWell"]
     autocomplete_fields = ["libraryIndex"]
 

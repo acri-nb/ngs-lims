@@ -220,6 +220,7 @@ def _build_96_grid(plate):
         'libraryPrepSamples__libPrepBatch',
         'libraryPrepSamples__libraryIndex',
         'libraryPrepSamples__qcResult',
+        'dilution_sheet_samples__library_prep_sample__sampleQC__sample',
         'sample__qc_results',
     )
     well_map = {w.well_position: w for w in wells_qs}
@@ -230,10 +231,29 @@ def _build_96_grid(plate):
         for col in PLATE_COLS:
             pos  = f'{row}{col}'
             well = well_map.get(pos)
+            prep_samples = list(well.libraryPrepSamples.all()) if well else []
+            dilution_rows = list(well.dilution_sheet_samples.all()) if well else []
+            display_name = (
+                well.sample.sample_name
+                if well and well.sample_id
+                else prep_samples[-1].display_name
+                if prep_samples
+                else dilution_rows[0].library_prep_sample.display_name
+                if dilution_rows
+                else ""
+            )
             cells.append({
                 'position': pos,
                 'well':     well,
                 'occupied': well is not None and well.well_type != 'empty',
+                'display_name': display_name,
+                'is_control': (
+                    any(prep_sample.is_control for prep_sample in prep_samples)
+                    or any(
+                        row.library_prep_sample.is_control
+                        for row in dilution_rows
+                    )
+                ),
             })
         grid.append({'row_letter': row, 'cells': cells})
     return grid
@@ -256,7 +276,7 @@ def rack_detail(request, rack_pk):
             slot  = f'{row}{col}'
             plate = plate_map.get(slot)
             count = plate.wells.filter(
-                well_type__in=['sample', 'library', 'sequencing', 'control']
+                well_type__in=['sample', 'library', 'dilution', 'sequencing']
             ).count() if plate else 0
             row_cells.append({
                 'slot':  slot,
@@ -276,7 +296,12 @@ def rack_detail(request, rack_pk):
 def plate_detail(request, plate_pk):
     """96-well plate board click a well to see its contents."""
     plate = get_object_or_404(
-        Plate.objects.select_related('location', 'rack'),
+        Plate.objects.select_related(
+            'location',
+            'rack',
+            'dilution_sheet_batch',
+            'dilution_sheet_batch__sheet',
+        ),
         pk=plate_pk,
     )
     grid = _build_96_grid(plate)
@@ -315,18 +340,30 @@ def well_detail(request, well_pk):
             'libraryPrepSamples__libPrepBatch__workflowType',
             'libraryPrepSamples__libraryIndex',
             'libraryPrepSamples__qcResult',
+            'dilution_sheet_samples__batch__sheet',
+            'dilution_sheet_samples__library_prep_sample__libPrepBatch__workflowType',
+            'dilution_sheet_samples__library_prep_sample__libraryIndex__indexKit',
+            'dilution_sheet_samples__library_prep_sample__sampleQC__sample',
         ),
         pk=well_pk,
     )
 
     sample      = well.sample
     qc_results  = sample.qc_results.all().order_by('-created_at') if sample else []
-
-    lib_samples = (
-        sorted(well.libraryPrepSamples.all(), key=lambda ls: ls.created_at, reverse=True)
-        if sample else []
+    lib_samples = sorted(
+        well.libraryPrepSamples.all(),
+        key=lambda ls: ls.created_at,
+        reverse=True,
     )
     latest_lib_sample = lib_samples[0] if lib_samples else None
+    dilution_rows = list(
+        well.dilution_sheet_samples.select_related(
+            'batch__sheet',
+            'library_prep_sample__libPrepBatch__workflowType',
+            'library_prep_sample__libraryIndex__indexKit',
+            'library_prep_sample__sampleQC__sample',
+        ).order_by('-batch__date', '-pk')
+    )
 
     return render(request, 'locations/well_detail.html', {
         'well':              well,
@@ -334,6 +371,8 @@ def well_detail(request, well_pk):
         'qc_results':        qc_results,
         'lib_samples':       lib_samples,
         'latest_lib_sample': latest_lib_sample,
+        'dilution_rows':     dilution_rows,
+        'latest_dilution_row': dilution_rows[0] if dilution_rows else None,
     })
 
 @lab_staff_required
@@ -410,7 +449,7 @@ def inventory_home(request):
                     if not plate:
                         return 0
                     return plate.wells.filter(
-                        well_type__in=['sample', 'library', 'sequencing', 'control']
+                        well_type__in=['sample', 'library', 'dilution', 'sequencing']
                     ).count()
 
                 row_cells.append({
@@ -436,6 +475,9 @@ def inventory_home(request):
 
     return render(request, 'locations/rack_home.html', {
         'rack_data': rack_data,
+        'unassigned_plates': Plate.objects.filter(
+            rack__isnull=True
+        ).select_related('location').prefetch_related('wells').order_by('plate_name'),
     })
 
 

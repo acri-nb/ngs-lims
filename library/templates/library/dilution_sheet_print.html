@@ -1,0 +1,143 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Print {{ batch.name }} | NGS-LIMS</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      color: #1a2332;
+      font: 14px Arial, sans-serif;
+      margin: 0 auto;
+      max-width: 1500px;
+      padding: 2rem;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: flex-end;
+      gap: .6rem;
+      margin-bottom: 1.5rem;
+    }
+    .toolbar button {
+      background: #fff;
+      border: 1px solid #d7dee6;
+      border-radius: 6px;
+      color: #1a2332;
+      cursor: pointer;
+      font: inherit;
+      font-size: .85rem;
+      font-weight: 500;
+      padding: .5rem 1.1rem;
+    }
+    .toolbar button.primary {
+      background: #00b4d8;
+      border-color: #00b4d8;
+      color: #fff;
+    }
+    .sheet-header {
+      align-items: flex-end;
+      border-bottom: 2px solid #1a2332;
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 1rem;
+      padding-bottom: .75rem;
+    }
+    .sheet-header h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+    .sheet-subtitle, .setting-label { color: #596777; }
+    .sheet-subtitle { margin: 0; }
+    .sheet-meta { line-height: 1.6; text-align: right; }
+    .print-settings {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      margin-bottom: 1rem;
+    }
+    .print-setting {
+      border: 1px solid #cbd2d9;
+      border-radius: 3px;
+      min-width: 8rem;
+      padding: .4rem .55rem;
+    }
+    .print-setting strong { display: block; margin-top: .2rem; }
+    .table-wrap { overflow-x: auto; width: 100%; }
+    table {
+      border-collapse: collapse;
+      font-size: 10px;
+      table-layout: fixed;
+      width: 100%;
+    }
+    th, td {
+      border: 1px solid #8e99a5;
+      overflow-wrap: anywhere;
+      padding: 4px;
+      text-align: center;
+      vertical-align: middle;
+    }
+    th { font-weight: 600; }
+    @media print {
+      body { max-width: none; padding: 0; }
+      .toolbar { display: none; }
+      .table-wrap { overflow: visible; }
+      table { font-size: 8px; }
+      th, td { padding: 2px 3px; }
+      @page { size: landscape; margin: 1.2cm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button type="button" onclick="window.close()">Close</button>
+    <button type="button" class="primary" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+
+  <header class="sheet-header">
+    <div>
+      <h1>{{ batch.name }}</h1>
+      <p class="sheet-subtitle">{{ batch.sheet.name }} · {{ batch.batch_type }}</p>
+    </div>
+    <div class="sheet-meta">
+      <div>Date: <strong>{{ batch.date|date:"F j, Y" }}</strong></div>
+      <div>Samples: <strong>{{ rows|length }}</strong></div>
+    </div>
+  </header>
+
+  <section class="print-settings" aria-label="Sheet configuration">
+    {% for setting in setting_rows %}
+    <div class="print-setting">
+      <span class="setting-label">{{ setting.label }}</span>
+      <strong>{{ setting.value }}</strong>
+    </div>
+    {% endfor %}
+  </section>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        {% for header_row in header_rows %}
+        <tr>
+          {% for cell in header_row %}
+          <th colspan="{{ cell.colspan }}" rowspan="{{ cell.rowspan }}">{{ cell.label }}</th>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          {% for cell in row.cells %}
+          <td>{% if cell.value != None and cell.value != "" %}{{ cell.value }}{% else %}—{% endif %}</td>
+          {% endfor %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="{{ columns|length }}">No samples.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <script>
+    window.addEventListener('load', () => window.print());
+  </script>
+</body>
+</html>

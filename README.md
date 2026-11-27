@@ -25,7 +25,7 @@ ngs-lims/
   ngs_lims/          # Django project package, settings, root URLs
   samples/           # Client, Case, Specimen, Sample, Project
   qc/                # SampleQCBatch, BatchSample, SampleQC, BatchAuditLog
-  library/            # LibraryPrepBatch, WorkflowType, IndexKit, master mix/prep sheet, Library QC
+  library/            # Library Prep, Dilution Sheets, IndexKit, master mix/prep sheets, Library QC
   inventory/          # Supplier, Product, ProductSupplier, Inventory, InventoryReceipt
   locations/          # Location, TempLog, Plate, Rack, PlateWell
   documentation/       # Developer guide, production deploy guide, maintenance guide
@@ -36,6 +36,7 @@ A typical project follows this path:
 ```
 Create Project → Import Samples → QC Batch → Record QC Results
    → Library Prep Batch → Master Mix / Prep Sheet → Record Library QC
+   → Dilution Sheet → Print / XLSX / BaseSpace export
 ```
 
 ---

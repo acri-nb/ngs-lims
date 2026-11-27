@@ -406,13 +406,15 @@
   flex-shrink: 0;
 }
 .well-dot.dot-lib  { background: rgba(34,197,94,.7); }
-.well-dot.dot-ctrl { background: rgba(245,158,11,.7); }
+.well-dot.dot-dilution { background: rgba(59,130,246,.7); }
+.well-dot.dot-ctrl { background: rgba(245,158,11,.8); }
 .well-dot.dot-seq  { background: rgba(160,100,255,.7); }
 
 /* well type state overrides */
 .well-sample    { border-color: rgba(0,180,216,.4);   background: rgba(0,180,216,.06); }
 .well-library   { border-color: rgba(34,197,94,.4);   background: rgba(34,197,94,.06); }
-.well-control   { border-color: rgba(245,158,11,.4);  background: rgba(245,158,11,.06); }
+.well-dilution  { border-color: rgba(59,130,246,.4);  background: rgba(59,130,246,.06); }
+.well-control   { border-color: rgba(245,158,11,.55); background: rgba(245,158,11,.12); }
 .well-sequencing{ border-color: rgba(160,100,255,.4); background: rgba(160,100,255,.06); }
 .well-empty     { opacity: .45; cursor: default; }
 .well-empty:hover{ border-color: var(--border); background: var(--surface-alt); }

@@ -26,6 +26,14 @@
       {% if plate.rack %}{{ plate.rack.rack_name }} [{{ plate.rack_location }}]{% endif %}
       {% if plate.location %} · {{ plate.location.locationName }}{% endif %}
     </p>
+    {% if plate.dilution_sheet_batch %}
+    <p class="small text-muted mb-0">
+      Dilution sheet:
+      <a href="{% url 'dilution-sheet-details' plate.dilution_sheet_batch.pk %}">
+        {{ plate.dilution_sheet_batch.name }}
+      </a>
+    </p>
+    {% endif %}
   </div>
 </div>
 
@@ -64,22 +72,24 @@
         <div class="plate-row-label">{{ row.row_letter }}</div>
         {% for cell in row.cells %}
         <button
-          class="well {% if cell.occupied %}well-{{ cell.well.well_type }}{% else %}well-empty{% endif %}"
+          class="well {% if cell.occupied %}well-{{ cell.well.well_type }}{% if cell.is_control %} well-control{% endif %}{% else %}well-empty{% endif %}"
           data-pos="{{ cell.position }}"
           data-well-pk="{% if cell.well %}{{ cell.well.pk }}{% endif %}"
           data-well-type="{% if cell.well %}{{ cell.well.well_type }}{% endif %}"
-          data-sample-name="{% if cell.well and cell.well.sample %}{{ cell.well.sample.sample_name }}{% endif %}"
+          data-is-control="{{ cell.is_control|yesno:'true,false' }}"
+          data-sample-name="{{ cell.display_name }}"
           data-sample-type="{% if cell.well and cell.well.sample %}{{ cell.well.sample.sample_type }}{% endif %}"
           data-vol="{% if cell.well %}{{ cell.well.volume_ul|default:'' }}{% endif %}"
           data-conc="{% if cell.well %}{{ cell.well.concentration_nm|default:'' }}{% endif %}"
           onclick="selectWell(this)"
-          title="{{ cell.position }}{% if cell.occupied %}: {{ cell.well.sample.sample_name|default:'—' }}{% endif %}"
+          title="{{ cell.position }}{% if cell.occupied %}: {{ cell.display_name|default:'—' }}{% endif %}"
         >
           <span class="well-pos">{{ cell.position }}</span>
           {% if cell.occupied %}
-            {% if cell.well.well_type == 'sample' %}<span class="well-dot"></span>
+            {% if cell.is_control %}<span class="well-dot dot-ctrl"></span>
+            {% elif cell.well.well_type == 'sample' %}<span class="well-dot"></span>
             {% elif cell.well.well_type == 'library' %}<span class="well-dot dot-lib"></span>
-            {% elif cell.well.well_type == 'control' %}<span class="well-dot dot-ctrl"></span>
+            {% elif cell.well.well_type == 'dilution' %}<span class="well-dot dot-dilution"></span>
             {% elif cell.well.well_type == 'sequencing' %}<span class="well-dot dot-seq"></span>
             {% endif %}
           {% endif %}
@@ -95,8 +105,8 @@
       <span class="legend-item"><span class="legend-dot dot-empty"></span>Empty</span>
       <span class="legend-item"><span class="legend-dot" style="background:rgba(0,180,216,.6);"></span>Sample</span>
       <span class="legend-item"><span class="legend-dot" style="background:rgba(34,197,94,.6);"></span>Library</span>
+      <span class="legend-item"><span class="legend-dot" style="background:rgba(59,130,246,.6);"></span>Dilution</span>
       <span class="legend-item"><span class="legend-dot" style="background:rgba(160,100,255,.6);"></span>Sequencing</span>
-      <span class="legend-item"><span class="legend-dot" style="background:rgba(245,158,11,.6);"></span>Control</span>
     </div>
   </div>
 
@@ -169,21 +179,24 @@ function selectWell(btn) {
   if (empty) return;
 
   const d = btn.dataset;
+  const isControl = d.isControl === 'true';
   const typeLabels = {
     sample: 'Sample', library: 'Library Prep',
-    control: 'Control', sequencing: 'Sequencing', empty: 'Empty'
+    dilution: 'Dilution', sequencing: 'Sequencing', empty: 'Empty'
   };
   const typeColors = {
     sample: 'badge-info', library: 'badge-pass',
-    control: 'badge-caution', sequencing: 'badge-purple', empty: ''
+    dilution: 'badge-purple', sequencing: 'badge-purple', empty: ''
   };
 
   document.getElementById('dPos').textContent  = d.pos;
   document.getElementById('dName').textContent = d.sampleName || '—';
 
   const badge = document.getElementById('dBadge');
-  badge.textContent = typeLabels[d.wellType] || d.wellType;
-  badge.className   = 'detail-badge ' + (typeColors[d.wellType] || '');
+  badge.textContent = isControl ? 'Control' : (typeLabels[d.wellType] || d.wellType);
+  badge.className   = 'detail-badge ' + (
+    isControl ? 'badge-caution' : (typeColors[d.wellType] || '')
+  );
 
   set('dType',       typeLabels[d.wellType] || '—');
   set('dSampleType', d.sampleType || '—');

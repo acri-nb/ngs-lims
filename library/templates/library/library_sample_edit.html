@@ -15,7 +15,7 @@
     <div>
         <h1 class="page-title mb-0">
             <i class="fas fa-vial"></i>
-            {% if is_control %}Control Well{% else %}{{ sample.sampleQC.sample.sample_name }}{% endif %}
+            {{ sample.display_name }}
         </h1>
         <div class="mt-1 d-flex gap-2 align-items-center">
             <span class="sample-id">{{ well_pos|default:"—" }}</span>
@@ -91,7 +91,6 @@
             </div>
         </div>
 
-        {% if not is_control %}
         <!-- LIBRARY QC MEASUREMENTS -->
         <div class="card mb-3">
             <div class="card-header"><i class="fas fa-dna"></i> Library QC Measurements</div>
@@ -133,7 +132,6 @@
                 </div>
             </div>
         </div>
-        {% endif %}
 
         <!-- NOTES -->
         <div class="card mb-4">
@@ -148,7 +146,7 @@
         <div class="d-flex gap-2 justify-content-end">
             <a href="{% url 'libprep-detail' batch.pk %}" class="btn btn-outline-lims px-4">Cancel</a>
             <button type="submit" class="btn btn-accent px-4">
-                <i class="fas fa-save me-1"></i> Save{% if not is_control %} &amp; Recalculate{% endif %}
+                <i class="fas fa-save me-1"></i> Save &amp; Recalculate
             </button>
         </div>
 
@@ -163,7 +161,7 @@
                 <div class="name-preview">
                     <div class="name-preview-label">Current Status</div>
                     <div class="name-preview-value {% if is_control %}status-pending{% else %}status-{{ sample.workflow_status }}{% endif %}">
-                        {% if is_control %}Control{% else %}{{ sample.workflow_status_label }}{% endif %}
+                        {% if is_control %}{{ sample.display_name }}{% else %}{{ sample.workflow_status_label }}{% endif %}
                     </div>
                     {% if not is_control %}
                     <div class="name-preview-hint">Recalculated automatically on save</div>
@@ -184,7 +182,12 @@
                     <span class="summary-label">Well</span>
                     <span class="summary-val">{{ well_pos|default:"—" }}</span>
                 </div>
-                {% if not is_control %}
+                {% if is_control %}
+                <div class="summary-row">
+                    <span class="summary-label">Control Type</span>
+                    <span class="summary-val">{{ sample.get_control_type_display|default:"Unspecified" }}</span>
+                </div>
+                {% else %}
                 <div class="summary-row">
                     <span class="summary-label">Sample</span>
                     <span class="summary-val">
@@ -212,7 +215,7 @@
                     <span class="summary-val">{{ sample.libraryIndex.udi_number|default:"—" }}</span>
                 </div>
                 {% endif %}
-                {% if not is_control and qc %}
+                {% if qc %}
                 <div class="summary-row">
                     <span class="summary-label">In nM</span>
                     <span class="summary-val">{{ qc.nmCalculated|default_if_none:"—" }}</span>

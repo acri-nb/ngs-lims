@@ -3,8 +3,8 @@
 {% load static %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/base.css' %}">
 <link rel="stylesheet" href="{% static 'css/libprep.css' %}">
-
 <link rel="stylesheet" href="{% static 'css/libprep_detail.css' %}">
 
 {% endblock %}
@@ -60,6 +60,15 @@
   {% endif %}
 </div>
 
+  {% if can_assign_plate_set %}
+    <div class="alert alert-warning d-flex flex-column flex-md-row align-items-center gap-2" role="alert">
+      <span>Some batch samples do not have a Plate Set / Index assigned.</span>
+      <button class="btn-light-lims flex-shrink-0" type="button" onclick="openAssignPlateSetModal()">
+        <i class="fas fa-list-ol me-1"></i> Assign Plate Set
+      </button>
+    </div>
+  {% endif %}
+
 <!-- TABS -->
 <div class="libprep-tabs">
     <button class="libprep-tab active" onclick="showLibprepTab('plate', this)">
@@ -107,7 +116,7 @@
           data-pos="{{ cell.position }}"
           {% if cell.occupied %}
           data-sample-id="{{ cell.sample.pk }}"
-          data-sample-name="{{ cell.sample.sampleQC.sample.sample_name|default:'Control' }}"
+          data-sample-name="{{ cell.sample.display_name }}"
           data-well-type="{{ cell.sample.plateWell.well_type|default:'' }}"
           data-action="{{ cell.sample.prepAction }}"
           data-status="{{ cell.sample.workflow_status }}"
@@ -132,7 +141,7 @@
           data-libqc-status="{{ cell.sample.qcResult.QCstatus|default:'' }}"
           {% endif %}
           onclick="selectWell(this)"
-          title="{{ cell.position }}{% if cell.occupied %}: {{ cell.sample.sampleQC.sample.sample_name|default:'Control' }} — {{ cell.sample.workflow_status_label }}{% endif %}"
+          title="{{ cell.position }}{% if cell.occupied %}: {{ cell.sample.display_name }} — {{ cell.sample.workflow_status_label }}{% endif %}"
         >
           <span class="well-pos">{{ cell.position }}</span>
           {% if cell.occupied %}
@@ -262,19 +271,19 @@
 <div id="libprep-tab-table" class="libprep-pane" style="display:none;">
 
   <!-- Toolbar: search + export/import (mirrors QC batch detail) -->
-  <div class="filter-bar">
-    <div class="row g-2 align-items-end">
-      <div class="col-md-6">
+  <div class="filter-bar container w-100">
+    <div class="row row-gap-2 align-items-end flex-column flex-fill flex-lg-row">
+      <div class="col">
         <label class="form-label">Search</label>
         <input type="text" id="libprepTableSearch" class="form-control"
                placeholder="Well position or sample name…"
                oninput="filterLibprepTable()">
       </div>
-      <div class="col-md-6 text-md-end">
-        <button class="btn-export" onclick="exportLibprepCSV()">
+      <div class="col d-flex flex-grow-0 gap-1 justify-content-end">
+        <button class="btn-export flex-shrink-0 text-nowrap " onclick="exportLibprepCSV()">
           <i class="fas fa-file-download"></i> Export CSV
         </button>
-        <button class="btn-import" onclick="openImportModal()">
+        <button class="btn-import flex-shrink-0 text-nowrap" onclick="openImportModal()">
           <i class="fas fa-file-upload"></i> Import Results
         </button>
       </div>
@@ -338,7 +347,7 @@
           <tr class="{% if row.calc.insufficient %}prep-row-insufficient{% elif row.calc.speedvac_required %}prep-row-speedvac{% elif row.calc.dilution %}prep-row-dilute-{{ row.calc.dilution.factor }}{% endif %}">
             <td class="mono">{{ row.well_pos|default:"—" }}</td>
             <td>
-              {% if row.is_control %}<span class="mm-fixed-tag">Control</span>{% else %}{{ row.sample_name }}{% endif %}
+              {% if row.is_control %}<span class="mm-fixed-tag">{{ row.sample_name }}</span>{% else %}{{ row.sample_name }}{% endif %}
             </td>
             {% if row.is_control %}
               <td colspan="{% if workflow.uses_qia_spike %}5{% else %}4{% endif %}" class="text-muted">
@@ -551,8 +560,51 @@
     </div>
   </div>
 
-<!-- IMPORT RESULTS MODAL -->
-<div class="import-modal-backdrop" id="importModal">
+  <!-- ASSIGN PLATE SET MODAL -->
+  <div class="import-modal-backdrop" id="assignPlateSetModal">
+    <div class="import-modal">
+      <div class="import-modal-header">
+        <span><i class="fas fa-list-ol me-2"></i>Assign Plate Set</span>
+        <button class="import-modal-close" type="button" onclick="closeAssignPlateSetModal()">&times;</button>
+      </div>
+      <form method="post" action="{% url 'libprep-assign-plate-set' batch.pk %}" id="assignPlateSetForm">
+        {% csrf_token %}
+        <div class="import-modal-body">
+          <p class="text-muted" style="font-size:.83rem;">
+            Select the index kit and plate set used for this batch. Index wells are matched to each sample's physical batch well.
+          </p>
+          <div class="mb-3">
+            <label for="assignIndexKit" class="form-label">Index Kit</label>
+            <select id="assignIndexKit" name="index_kit_id" class="form-select" required>
+              <option value="">Select an Index Kit</option>
+            </select>
+            {% if not index_kit_options %}
+            <div class="form-text text-danger">No Index Kits are configured for this workflow.</div>
+            {% endif %}
+          </div>
+          <div>
+            <label for="assignPlateSet" class="form-label">Plate Set</label>
+            <select id="assignPlateSet" name="plate_set" class="form-select" required disabled>
+              <option value="">Select a kit first</option>
+            </select>
+          </div>
+          <div class="form-text mt-2">
+            This assigns indexes for all samples in the batch. Samples without a matching index will prevent the assignment.
+          </div>
+        </div>
+        <div class="import-modal-actions">
+          <button class="btn btn-outline-lims" type="button" onclick="closeAssignPlateSetModal()">Cancel</button>
+          <button class="btn btn-accent" id="btnAssignPlateSet" type="submit" disabled>
+            <i class="fas fa-check me-1"></i> Assign Plate Set
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {{ index_kit_options|json_script:"index-kit-options" }}
+
+  <!-- IMPORT RESULTS MODAL -->
+  <div class="import-modal-backdrop" id="importModal">
   <div class="import-modal">
     <div class="import-modal-header">
       <span><i class="fas fa-file-upload me-2"></i>Import Well Data</span>

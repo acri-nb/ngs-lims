@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Dilution Sheets | NGS-LIMS{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title"><i class="fas fa-vial"></i> Dilution Sheets</h1>
+    <p class="text-muted mb-0">Manage dilution sheet batches.</p>
+  </div>
+  <a href="{% url 'dilution-sheet-create' %}" class="btn btn-accent">
+    <i class="fas fa-plus me-1"></i> New Dilution Sheet
+  </a>
+</div>
+
+<section class="filter-bar" aria-label="Search and filter dilution sheets">
+  <div class="row g-2 align-items-end">
+    <div class="col-12 col-md-6">
+      <label class="form-label" for="dilutionSearch">Search</label>
+      <input class="form-control" type="search" id="dilutionSearch"
+             placeholder="Search batch, sheet, or project">
+    </div>
+    <div class="col-12 col-md-3">
+      <label class="form-label" for="typeFilter">Batch type</label>
+      <select class="form-select" id="typeFilter">
+        <option value="">All types</option>
+        <option value="DNA">DNA</option>
+        <option value="RNA">RNA</option>
+      </select>
+    </div>
+    <div class="col-12 col-md-3">
+      <label class="form-label" for="sheetFilter">Sheet</label>
+      <select class="form-select" id="sheetFilter">
+        <option value="">All sheets</option>
+        <option value="iSeq Dilution">iSeq Dilution</option>
+        <option value="NovaSeq Dilution">NovaSeq Dilution</option>
+      </select>
+    </div>
+  </div>
+</section>
+
+{% if batch_rows %}
+<div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3" id="dilutionBatchGrid">
+  {% for row in batch_rows %}
+  <div class="col dilution-card-wrap"
+       data-search="{{ row.batch.name|lower }} {{ row.batch.sheet.name|lower }} {{ row.project_names|join:' '|lower }}"
+       data-type="{{ row.batch.batch_type }}"
+       data-sheet="{{ row.batch.sheet.name }}">
+    <a class="card h-100 text-decoration-none text-reset dilution-list-card"
+       href="{% url 'dilution-sheet-details' row.batch.pk %}">
+      <div class="card-header justify-content-between">
+        <span>{{ row.batch.name }}</span>
+        <span class="badge {% if row.batch.batch_type == 'DNA' %}badge-dna{% else %}badge-rna{% endif %}">
+          {{ row.batch.batch_type }}
+        </span>
+      </div>
+      <div class="card-body">
+        <div class="fw-semibold">{{ row.batch.sheet.name }}</div>
+        <div class="small text-muted mt-1">
+          {% for project in row.project_names %}{{ project }}{% if not forloop.last %}, {% endif %}{% empty %}No project{% endfor %}
+        </div>
+        <div class="d-flex gap-3 small text-muted mt-3">
+          <span><i class="fas fa-calendar me-1"></i>{{ row.batch.date|date:"M j, Y" }}</span>
+          <span><i class="fas fa-vials me-1"></i>{{ row.sample_count }} samples</span>
+        </div>
+      </div>
+      <div class="card-footer bg-white d-flex justify-content-between small text-muted">
+        <span>Created by {{ row.batch.created_by.get_full_name|default:row.batch.created_by.username }}</span>
+        <span><i class="fas fa-arrow-right"></i></span>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+<div id="dilutionEmptySearch" class="alert alert-info d-none mt-3">No dilution batches match these filters.</div>
+{% else %}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="fas fa-vial fa-2x text-muted mb-3"></i>
+    <p class="text-muted mb-3">No dilution sheets have been created yet.</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script>
+(() => {
+  const search = document.getElementById('dilutionSearch');
+  const type = document.getElementById('typeFilter');
+  const sheet = document.getElementById('sheetFilter');
+  const cards = [...document.querySelectorAll('.dilution-card-wrap')];
+  const empty = document.getElementById('dilutionEmptySearch');
+  function filterCards() {
+    const query = search.value.trim().toLowerCase();
+    let visible = 0;
+    cards.forEach(card => {
+      const match = card.dataset.search.includes(query)
+        && (!type.value || card.dataset.type === type.value)
+        && (!sheet.value || card.dataset.sheet === sheet.value);
+      card.classList.toggle('d-none', !match);
+      if (match) visible++;
+    });
+    if (empty) empty.classList.toggle('d-none', visible !== 0);
+  }
+  [search, type, sheet].forEach(input => input.addEventListener('input', filterCards));
+})();
+</script>
+{% endblock %}

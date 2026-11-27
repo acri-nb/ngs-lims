@@ -25,6 +25,32 @@
   <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
 </div>
 
+{% if unassigned_plates %}
+<div class="card mb-4">
+  <div class="card-header"><i class="fas fa-map-marker-alt me-1"></i> Plates not assigned to a rack</div>
+  <div class="list-group list-group-flush">
+    {% for plate in unassigned_plates %}
+    <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <a href="{% url 'plate-detail' plate.pk %}" class="fw-semibold">{{ plate.plate_name }}</a>
+        <div class="small text-muted">
+          {{ plate.location.locationName|default:"Location not assigned" }}
+          · {{ plate.wells.count }} wells
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline-lims rack-move-btn"
+              data-plate-pk="{{ plate.pk }}"
+              data-plate-name="{{ plate.plate_name }}"
+              data-current-rack=""
+              data-current-slot="">
+        Assign to rack
+      </button>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <!-- GLOBAL SEARCH -->
 <div class="inv-search-wrap">
   <div class="inv-search-box">

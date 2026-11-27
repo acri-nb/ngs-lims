@@ -11,6 +11,7 @@ ngs-lims/
   ngs_lims/          # Django project package, settings, root URLs, wsgi/asgi
   samples/           # Client, Case, Specimen, Sample, Project
   qc/                # SampleQCBatch, BatchSample, SampleQC, BatchAuditLog
+  library/           # Library Prep, Dilution Sheets, index kits, Library QC
   inventory/         # Supplier, Product, ProductSupplier, Inventory, InventoryReceipt
   locations/         # Location, TempLog, Plate, Rack
   templates/         # Project-level base templates (base.html, login.html, home.html)
@@ -27,6 +28,29 @@ Each Django app owns its own:
 - `admin.py`: admin panel registration
 - `templates/<app_name>/`: HTML templates
 - `migrations/`: schema migrations
+
+Library dilution sheet layouts and named calculations are maintained in
+`library/dilution_sheets.py`. Keep calculations as ordinary Python functions
+with focused tests; do not evaluate spreadsheet formulas or duplicate the
+calculation logic in JavaScript. The browser requests recalculated values from
+the server. Dilution batch records persist run settings and row overrides,
+while source sample plate/well and index data are resolved directly through
+the `LibraryPrepSample` relationships. The dilution batch type is derived from
+the selected source workflows, which must share the same DNA/RNA sample type.
+Control status is explicit on `LibraryPrepSample`; `control_type` records
+positive or negative controls. Controls can have the same Library QC records
+and values as non-control samples. Index assignment also includes control
+wells.
+
+The dilution sheet routes are declared in `library/dilution_urls.py` and
+included by `library/urls.py`; they are therefore available under the
+`/library/` URL prefix. The models, views, templates, and admin registrations
+also remain in the `library` app.
+
+Library Prep batches with missing plate/well index assignments can be repaired
+from the batch Well Data tab. The assignment endpoint limits kit choices to
+those linked to the batch workflow, validates every sample well/index before
+writing, and records the change in the batch audit log.
 
 ---
 

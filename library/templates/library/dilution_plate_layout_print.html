@@ -1,0 +1,56 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ batch.name }} | {{ plate_name }}</title>
+  <link rel="stylesheet" href="{% static 'css/dilution_plate_print.css' %}">
+</head>
+<body>
+  <div class="print-toolbar">
+    <button type="button" onclick="window.close()">Close</button>
+    <button type="button" class="primary" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+
+  <main class="plate-print">
+    <header class="plate-print-header">
+      <h1>{{ batch.name }}</h1>
+      <p>Plate: {{ plate_name }} · {{ batch.sheet.name }} · {{ batch.batch_type }} · {{ batch.date|date:"M j, Y" }}</p>
+    </header>
+
+    <div class="dilution-plate-grid">
+      <div></div>
+      {% for column in plate_cols %}
+      <div class="dilution-grid-label">{{ column }}</div>
+      {% endfor %}
+      {% for row in plate_grid %}
+      <div class="dilution-grid-label">{{ row.row_letter }}</div>
+      {% for cell in row.cells %}
+        {% if plate_kind == "source" and cell.well %}
+        <div class="plate-layout-well">
+          <span class="plate-layout-sample">{{ cell.well.display_name }}</span>
+        </div>
+        {% elif plate_kind == "dilution" and cell.well.row %}
+        <div class="plate-layout-well">
+          <span class="plate-layout-sample">{{ cell.well.row.library_prep_sample.display_name }}</span>
+        </div>
+        {% else %}
+        <div class="plate-layout-well is-empty">
+          <span class="plate-layout-position">{{ cell.position }}</span>
+        </div>
+        {% endif %}
+      {% endfor %}
+      {% endfor %}
+    </div>
+  </main>
+
+  <script>
+    function printPlateLayoutOnLoad() {
+      window.print();
+    }
+
+    window.addEventListener('load', printPlateLayoutOnLoad);
+  </script>
+</body>
+</html>
